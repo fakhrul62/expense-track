@@ -7,9 +7,10 @@ import { useTheme } from "@/context/ThemeContext";
 import Navbar from "@/components/Navbar";
 import BottomNav from "@/components/BottomNav";
 import CategoryModal from "@/components/CategoryModal";
+import CategoryIcon from "@/components/CategoryIcon";
 import DeleteConfirmModal from "@/components/DeleteConfirmModal";
 import ExpenseModal, { CategoryType } from "@/components/ExpenseModal";
-import { Plus, Trash2, ShieldCheck, ArrowLeft, Sun, Moon } from "lucide-react";
+import { Plus, Trash2, Edit2, ShieldCheck, ArrowLeft, Sun, Moon } from "lucide-react";
 import Link from "next/link";
 import DailyReminder from "@/components/DailyReminder";
 import SyncStatus from "@/components/SyncStatus";
@@ -34,6 +35,7 @@ export default function SettingsPage() {
   const [categories, setCategories] = useState<CategoryType[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState<boolean>(false);
+  const [editingCategory, setEditingCategory] = useState<CategoryType | null>(null);
   const [deletingCatId, setDeletingCatId] = useState<string | null>(null);
   const [deletingCatName, setDeletingCatName] = useState<string>("");
   const [deleteLoading, setDeleteLoading] = useState<boolean>(false);
@@ -203,7 +205,7 @@ export default function SettingsPage() {
             </div>
 
             <button
-              onClick={() => setIsCategoryModalOpen(true)}
+              onClick={() => { setEditingCategory(null); setIsCategoryModalOpen(true); }}
               className="retro-btn text-xs px-3 py-1.5 font-mono-retro gap-1 min-h-[36px]"
             >
               <Plus className="w-4 h-4" /> ADD
@@ -223,7 +225,7 @@ export default function SettingsPage() {
                   className="p-3 border-2 border-[#1C1917] dark:border-[#3F3F46] bg-[#FBF7EE] dark:bg-[#141416] shadow-[2px_2px_0px_0px_#1C1917] dark:shadow-[2px_2px_0px_0px_#000000] flex items-center justify-between gap-2"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="text-xl flex-shrink-0">{cat.icon}</span>
+                    <span className="text-xl flex-shrink-0"><CategoryIcon icon={cat.icon} className="w-6 h-6" /></span>
                     <div className="min-w-0">
                       <span className="font-mono-retro font-bold text-xs truncate block">
                         {cat.name}
@@ -242,14 +244,24 @@ export default function SettingsPage() {
                       <ShieldCheck className="w-3 h-3 text-[#EA580C] dark:text-[#F97316]" /> DEFAULT
                     </span>
                   ) : (
-                    <button
-                      onClick={() => confirmDeleteCategory(cat)}
-                      className="retro-btn-danger w-7 h-7 p-0 min-h-[28px] min-w-[28px] flex items-center justify-center"
-                      title={`Delete ${cat.name}`}
-                      aria-label={`Delete ${cat.name}`}
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        onClick={() => { setEditingCategory(cat); setIsCategoryModalOpen(true); }}
+                        className="retro-btn-secondary w-7 h-7 p-0 min-h-[28px] min-w-[28px] flex items-center justify-center"
+                        title={`Edit ${cat.name}`}
+                        aria-label={`Edit ${cat.name}`}
+                      >
+                        <Edit2 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        onClick={() => confirmDeleteCategory(cat)}
+                        className="retro-btn-danger w-7 h-7 p-0 min-h-[28px] min-w-[28px] flex items-center justify-center"
+                        title={`Delete ${cat.name}`}
+                        aria-label={`Delete ${cat.name}`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   )}
                 </div>
               ))}
@@ -262,11 +274,12 @@ export default function SettingsPage() {
       {/* Mobile Bottom Nav */}
       <BottomNav onOpenAddExpense={() => setIsExpenseModalOpen(true)} />
 
-      {/* Add Custom Category Modal */}
+      {/* Add / Edit Custom Category Modal */}
       <CategoryModal
         isOpen={isCategoryModalOpen}
-        onClose={() => setIsCategoryModalOpen(false)}
+        onClose={() => { setIsCategoryModalOpen(false); setEditingCategory(null); }}
         onSuccess={fetchCategories}
+        editingCategory={editingCategory}
       />
 
       {/* Delete Category Confirmation Modal */}

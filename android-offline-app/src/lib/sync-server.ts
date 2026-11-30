@@ -1,4 +1,4 @@
-import { INCOME_SOURCES, isIncomeCategory, reservedIncomeName } from "@/lib/income";
+import { INCOME_SOURCES, isIncomeCategory, isValidCategoryIcon, reservedIncomeName } from "@/lib/income";
 import { loanDetails, loanDirection, transactionNote, COLLECTION_CATEGORY } from "@/lib/loan-ledger";
 import { encodeMoney, paymentSource } from "@/lib/wallet";
 import { NextRequest, NextResponse } from "next/server";
@@ -19,7 +19,7 @@ function mutation(value: unknown): SyncMutation {
   if (record._id !== item.id || !timestamp(record.createdAt) || !timestamp(record.updatedAt)) throw new Error("Invalid record");
   const common = { _id: item.id, createdAt: record.createdAt, updatedAt: record.updatedAt };
   if (item.store === "categories") {
-    if (typeof record.name !== "string" || !record.name.trim() || record.name.trim().length > 40 || typeof record.icon !== "string" || record.icon.length > 16 || typeof record.isDefault !== "boolean" || record.isDefault !== item.id.startsWith("default-")) throw new Error("Invalid category");
+    if (typeof record.name !== "string" || !record.name.trim() || record.name.trim().length > 40 || typeof record.icon !== "string" || !isValidCategoryIcon(record.icon) || typeof record.isDefault !== "boolean" || record.isDefault !== item.id.startsWith("default-")) throw new Error("Invalid category");
     const income = INCOME_SOURCES.find(([id]) => id === item.id);
     if ((income && record.name !== 'Income: ' + income[1]) || (!income && reservedIncomeName(record.name))) throw new Error('Reserved income source');
     const defaults: Record<string, string> = { "default-bus": "Bus", "default-rickshaw": "Rickshaw", "default-metro": "Metro", "default-food": "Food" };
