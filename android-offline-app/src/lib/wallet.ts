@@ -5,7 +5,7 @@ export type PaymentSource = "cash" | "bank" | "mfs";
 export const MFS_PROVIDERS = ["bKash", "Nagad", "Rocket", "Upay", "Other"] as const;
 export type MfsProvider = typeof MFS_PROVIDERS[number];
 export const BANK_CATEGORY = "10000000-0000-4000-8000-000000000006";
-export const TRANSFER_CATEGORY = "20000000-0000-4000-8000-000000000003";
+export const TRANSFER_CATEGORY = "20000000-0000-4000-8000-000000000005";
 const PREFIX = "EXTRACK-MONEY:1:";
 const TRANSFER_PREFIX = "EXTRACK-TRANSFER:1:";
 const isSource = (s: unknown): s is PaymentSource => s === "cash" || s === "bank" || s === "mfs";

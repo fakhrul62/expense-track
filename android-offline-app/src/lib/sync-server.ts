@@ -1,11 +1,28 @@
 import { INCOME_SOURCES, isIncomeCategory, isValidCategoryIcon, reservedIncomeName } from "@/lib/income";
 import { loanDetails, loanDirection, transactionNote, COLLECTION_CATEGORY } from "@/lib/loan-ledger";
-import { encodeMoney, paymentSource } from "@/lib/wallet";
+import { savingDetails, SAVING_CATEGORY } from "@/lib/savings-ledger";
+import { encodeMoney, moneyDetails, paymentSource, transferDetails, TRANSFER_CATEGORY } from "@/lib/wallet";
 import { NextRequest, NextResponse } from "next/server";
 import mongoose from "mongoose";
 import { accountCors, accountReply, authenticatedAccount } from "@/lib/account-server";
 import { syncPriority, type CloudCategory, type CloudExpense, type SyncMutation, type SyncResponse } from "@/lib/sync-types";
 
+export function validSyncExpenseNote(note: string, categoryId: string): boolean {
+  if (note.startsWith("EXTRACK-TRANSFER:1:")) {
+    return categoryId === TRANSFER_CATEGORY && transferDetails(note) !== null;
+  }
+  if (note.startsWith("EXTRACK-SAVING:1:")) {
+    return categoryId === SAVING_CATEGORY && savingDetails({ _id: "", amount: 1, categoryId, date: "2026-01-01", note }) !== null;
+  }
+  return true;
+}
+export function isV2OnlyExpense(expense: Pick<CloudExpense, "note" | "categoryId">): boolean {
+  const item = { _id: "", amount: 1, date: "2026-01-01", ...expense };
+  if (transferDetails(expense.note) || savingDetails(item)) return true;
+  if (moneyDetails(expense.note)?.source === "mfs") return true;
+  if (loanDetails(item)?.source === "mfs") return true;
+  return false;
+}
 const validId = (value: unknown): value is string => typeof value === "string" && /^(?:[a-f0-9]{24}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}|default-(bus|rickshaw|metro|food))$/.test(value);
 const timestamp = (value: unknown): value is string => typeof value === "string" && /^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value));
 function mutation(value: unknown): SyncMutation {
@@ -26,7 +43,7 @@ function mutation(value: unknown): SyncMutation {
     if (record.isDefault && record.name !== defaults[item.id]) throw new Error("Invalid default category");
     result.record = { ...common, name: record.name.trim(), icon: record.icon, isDefault: record.isDefault };
   } else {
-    if (typeof record.amount !== "number" || !Number.isFinite(record.amount) || record.amount < 0.01 || record.amount > 999999999.99 || Math.abs(record.amount * 100 - Math.round(record.amount * 100)) > 0.0001 || !validId(record.categoryId) || typeof record.note !== "string" || record.note.length > 500 || typeof record.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(record.date) || !Number.isFinite(Date.parse(`${record.date}T12:00:00Z`)) || new Date(`${record.date}T12:00:00Z`).toISOString().slice(0, 10) !== record.date) throw new Error("Invalid expense");
+    if (typeof record.amount !== "number" || !Number.isFinite(record.amount) || record.amount < 0.01 || record.amount > 999999999.99 || Math.abs(record.amount * 100 - Math.round(record.amount * 100)) > 0.0001 || !validId(record.categoryId) || typeof record.note !== "string" || record.note.length > 500 || !validSyncExpenseNote(record.note, record.categoryId) || typeof record.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(record.date) || !Number.isFinite(Date.parse(`${record.date}T12:00:00Z`)) || new Date(`${record.date}T12:00:00Z`).toISOString().slice(0, 10) !== record.date) throw new Error("Invalid expense");
     result.record = { ...common, amount: Math.round(record.amount * 100) / 100, categoryId: record.categoryId, note: record.note, date: record.date };
   }
   return result;
@@ -43,9 +60,11 @@ export async function syncHandler(req: NextRequest) {
     const raw = await req.text();
     if (raw.length > 256000) return accountReply(req, { error: "Sync request too large" }, 413);
     let changes: SyncMutation[];
+    let clientVersion = 1;
     try {
       const input = JSON.parse(raw);
       if (!Array.isArray(input.mutations) || input.mutations.length > 100) throw new Error();
+      clientVersion = typeof input.schemaVersion === "number" && Number.isFinite(input.schemaVersion) ? input.schemaVersion : 1;
       changes = input.mutations.map(mutation).sort((a: SyncMutation, b: SyncMutation) => syncPriority(a) - syncPriority(b));
     } catch { return accountReply(req, { error: "Invalid sync request" }, 400); }
     const { db, userId } = auth;
@@ -121,9 +140,13 @@ export async function syncHandler(req: NextRequest) {
             if (keepCategory) warnings.add("A category was kept because it contains synced expenses.");
           }
           if (!keepCategory) {
-            const previous = record && await records.findOne({ userId, store: change.store, recordId: id }, options);
-            if (record && previous?.record) record = { ...record, createdAt: previous.record.createdAt };
-            await records.updateOne({ userId, store: change.store, recordId: id }, { $set: { deleted: Boolean(change.deleted), ...(record ? { record } : {}), ...(record && change.store === "categories" ? { categoryName: (record as CloudCategory).name.toLowerCase() } : {}) } }, { ...options, upsert: true });
+            const previous = await records.findOne({ userId, store: change.store, recordId: id }, options);
+            if (clientVersion < 2 && change.store === "expenses" && previous?.record && isV2OnlyExpense(previous.record as CloudExpense)) {
+              warnings.add("Some MFS, transfer, or savings entries require a newer version of EXPTRACK and were preserved.");
+            } else {
+              if (record && previous?.record) record = { ...record, createdAt: previous.record.createdAt };
+              await records.updateOne({ userId, store: change.store, recordId: id }, { $set: { deleted: Boolean(change.deleted), ...(record ? { record } : {}), ...(record && change.store === "categories" ? { categoryName: (record as CloudCategory).name.toLowerCase() } : {}) } }, { ...options, upsert: true });
+            }
           }
           await applied.insertOne({ userId, mutationId: change.mutationId, createdAt: new Date() }, options);
         }
@@ -157,17 +180,35 @@ export async function syncHandler(req: NextRequest) {
           const note = transactionNote(expense) ?? "Loan payment";
           // Older API records may have a longer envelope than current loan forms allow.
           let shortened = note;
-          while (true) { try { encodeMoney(shortened, paymentSource(expense)); break; } catch { shortened = shortened.slice(0, -1); } }
-          const recovered: CloudExpense = { ...expense, categoryId, note: encodeMoney(shortened, paymentSource(expense)), updatedAt: new Date().toISOString() };
+          while (true) { try { encodeMoney(shortened, paymentSource(expense), details.mfsProvider); break; } catch { shortened = shortened.slice(0, -1); } }
+          const recovered: CloudExpense = { ...expense, categoryId, note: encodeMoney(shortened, paymentSource(expense), details.mfsProvider), updatedAt: new Date().toISOString() };
           await records.updateOne({ _id: item._id }, { $set: { record: recovered, recoveryOriginal: item.recoveryOriginal ?? expense } }, options);
           item.record = recovered;
           warnings.add("A payment's loan no longer exists. Its money movement was kept as a standalone entry; review, edit or delete it from Home.");
         }
+        const liveSavingPlans = new Set(all.filter(item => item.store === "expenses" && !item.deleted && savingDetails(item.record)?.kind === "plan").map(item => item.recordId));
+        for (const item of all.filter(item => item.store === "expenses" && !item.deleted)) {
+          const expense = item.record as CloudExpense;
+          const sDetails = savingDetails(expense);
+          if (sDetails?.kind !== "deposit" || (sDetails.savingId && liveSavingPlans.has(sDetails.savingId))) continue;
+          if (!changes.length) await states.updateOne({ userId }, { $inc: { revision: 1 } }, options);
+          let shortened = transactionNote(expense) ?? "Savings deposit";
+          while (true) { try { encodeMoney(shortened, paymentSource(expense), sDetails.mfsProvider); break; } catch { shortened = shortened.slice(0, -1); } }
+          const recovered: CloudExpense = { ...expense, note: encodeMoney(shortened, paymentSource(expense), sDetails.mfsProvider), updatedAt: new Date().toISOString() };
+          await records.updateOne({ _id: item._id }, { $set: { record: recovered, recoveryOriginal: item.recoveryOriginal ?? expense } }, options);
+          item.record = recovered;
+          warnings.add("A savings deposit's plan no longer exists. Its money movement was kept as a standalone entry.");
+        }
         const categoryAliases = await aliases.find({ userId }, options).toArray();
+        const allExpenses = all.filter(item => item.store === "expenses" && !item.deleted).map(item => item.record as CloudExpense);
+        const visibleExpenses = clientVersion < 2 ? allExpenses.filter(e => !isV2OnlyExpense(e)) : allExpenses;
+        if (clientVersion < 2 && visibleExpenses.length < allExpenses.length) {
+          warnings.add("Some MFS, transfer, or savings entries require a newer version of EXPTRACK and were skipped on this older app.");
+        }
         response = {
           acknowledged: changes.map(change => change.mutationId),
           categories: all.filter(item => item.store === "categories" && !item.deleted).map(item => item.record as CloudCategory),
-          expenses: all.filter(item => item.store === "expenses" && !item.deleted).map(item => item.record as CloudExpense),
+          expenses: visibleExpenses,
           deleted: all.filter(item => item.deleted).map(item => ({ store: item.store, id: item.recordId })),
           aliases: categoryAliases.map(item => ({ id: item.aliasId, canonicalId: item.canonicalId })),
           warnings: [...warnings],

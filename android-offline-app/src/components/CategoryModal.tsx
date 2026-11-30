@@ -34,9 +34,11 @@ function CategoryForm({
   const [icon, setIcon] = useState<string>(() => editingCategory?.icon ?? "🏷️");
   const [error, setError] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(false);
+  const [imageLoading, setImageLoading] = useState<boolean>(false);
+  const uploadSeq = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  useModal(isOpen, onClose, loading);
+  useModal(isOpen, onClose, loading || imageLoading);
   if (!isOpen) return null;
 
   const isCustomImage = icon.startsWith("data:image/");
@@ -45,6 +47,7 @@ function CategoryForm({
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
+    const seq = ++uploadSeq.current;
     setError("");
 
     const allowed = ["image/png", "image/jpeg", "image/webp", "image/gif", "image/svg+xml"];
@@ -57,6 +60,7 @@ function CategoryForm({
       return;
     }
 
+    setImageLoading(true);
     try {
       const dataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
@@ -71,6 +75,10 @@ function CategoryForm({
         el.onload = () => resolve(el);
         el.src = dataUrl;
       });
+      if (seq !== uploadSeq.current) return;
+      if (img.naturalWidth > 4096 || img.naturalHeight > 4096) {
+        throw new Error("Image dimensions are too large (max 4096x4096).");
+      }
 
       const size = 64;
       const canvas = document.createElement("canvas");
@@ -95,9 +103,11 @@ function CategoryForm({
       if (encoded.length > 8192) {
         throw new Error("Image is too complex to save as an icon. Try a simpler or smaller image.");
       }
-      setIcon(encoded);
+      if (seq === uploadSeq.current) setIcon(encoded);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to upload image. Please try another file.");
+      if (seq === uploadSeq.current) setError(err instanceof Error ? err.message : "Failed to upload image. Please try another file.");
+    } finally {
+      if (seq === uploadSeq.current) setImageLoading(false);
     }
   };
 
@@ -256,10 +266,10 @@ function CategoryForm({
               </button>
               <button
                 type="submit"
-                disabled={loading}
+                disabled={loading || imageLoading}
                 className="retro-btn flex-1 font-mono-retro"
               >
-                {loading ? "SAVING..." : editingCategory ? "UPDATE CATEGORY" : "ADD CATEGORY"}
+                {loading ? "SAVING..." : imageLoading ? "READING IMAGE..." : editingCategory ? "UPDATE CATEGORY" : "ADD CATEGORY"}
               </button>
             </div>
           </form>

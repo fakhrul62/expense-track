@@ -25,6 +25,7 @@ interface NativeStore {
   put(options: { store: Store; record: RecordType }): Promise<void>;
   putBatch(options: { accountId: string; records: Expense[] }): Promise<void>;
   removeLoan(options: { accountId: string; id: string }): Promise<void>;
+  removeSaving(options: { accountId: string; id: string }): Promise<void>;
   remove(options: { store: Store; id: string }): Promise<void>;
   syncPending(options: { accountId: string }): Promise<{ mutations: SyncMutation[] }>;
   syncApply(options: { accountId: string; response: SyncResponse }): Promise<void>;
@@ -274,7 +275,7 @@ export async function saveExpense(input: ExpenseInput, id?: string) {
 }
 async function ensureLoanCategory(id: string, name: string, icon = "🏦") {
   const categories = await allCategories();
-  const existing = categories.find(c => c._id === id || c.name.toLowerCase() === name.toLowerCase());
+  const existing = categories.find(c => c._id === id);
   if (existing) return existing._id;
   const now = new Date().toISOString();
   await put("categories", { _id: id, name, icon, isDefault: false, createdAt: now, updatedAt: now });
@@ -361,11 +362,24 @@ export async function depositSaving(id: string, amount: number, date: string, no
 export async function deleteSaving(id: string) {
   const accountId = activeAccount;
   if (!accountId) throw new Error("Sign in before deleting savings.");
-  const records = await getTransactions(undefined, true);
-  const plan = records.find(r => r._id === id && savingDetails(r)?.kind === "plan");
-  if (!plan) throw new Error("This savings plan no longer exists. Refresh and try again.");
-  const toDelete = records.filter(r => r._id === id || (savingDetails(r)?.kind === "deposit" && savingDetails(r)?.savingId === id));
-  for (const record of toDelete) await remove("expenses", record._id);
+  if (isNative()) { await native.removeSaving({ accountId, id }); changed(); return; }
+  const database = await db();
+  if (accountId !== activeAccount) throw new Error("Account changed. Try again.");
+  const tx = database.transaction(["expenses", "outbox"], "readwrite");
+  try {
+    const records = await tx.objectStore("expenses").getAll();
+    const plan = records.find(record => record._id === id);
+    if (!plan || savingDetails(plan)?.kind !== "plan") throw new Error("This savings plan no longer exists. Refresh and try again.");
+    for (const record of records) {
+      const details = savingDetails(record);
+      if (record._id === id || (details?.kind === "deposit" && details.savingId === id)) {
+        await tx.objectStore("expenses").delete(record._id);
+        await tx.objectStore("outbox").put(changeRecord("expenses", record._id));
+      }
+    }
+    await tx.done;
+  } catch (error) { tx.abort(); await tx.done.catch(() => undefined); throw error; }
+  changed();
 }
 export async function deleteSavingDeposit(id: string) {
   const entry = (await getTransactions(undefined, true)).find(e => e._id === id);
@@ -431,7 +445,7 @@ export const deleteCategory = (id: string) => { if (isIncomeCategory(id)) throw 
 
 export async function getCategories() { return (await allCategories()).filter(c => !isIncomeCategory(c._id) && c._id !== REPAYMENT_CATEGORY && c._id !== LENT_CATEGORY && c._id !== TRANSFER_CATEGORY && c._id !== SAVING_CATEGORY && !["loan repayment", "money lent", "wallet transfer", "savings deposit"].includes(c.name.toLowerCase())); }
 export async function getIncomeCategories() { return (await allCategories()).filter(c => isIncomeCategory(c._id) && c._id !== LOAN_CATEGORY).sort((a,b) => INCOME_SOURCES.findIndex(([id]) => id === a._id) - INCOME_SOURCES.findIndex(([id]) => id === b._id)).map(c => ({ ...c, name: c.name.replace(/^Income: /, '') })); }
-export async function getExpenses(month: string) { return (await getTransactions(month)).filter(e => !isIncomeCategory(e.categoryId) && !transferDetails(e.note)); }
+export async function getExpenses(month: string) { return (await getTransactions(month)).filter(e => !isIncomeCategory(e.categoryId) && !transferDetails(e.note) && savingDetails(e)?.funded !== false); }
 export async function getBalance() {
   return walletBalances(await getTransactions(), localDate());
 }

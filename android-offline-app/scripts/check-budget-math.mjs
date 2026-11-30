@@ -17,6 +17,7 @@ function load(path) {
 
 const { computeBudgetSummary, budgetStatus } = load('src/lib/budgets.ts');
 const { encodeTransfer, TRANSFER_CATEGORY } = load('src/lib/wallet.ts');
+const { encodeSaving, SAVING_CATEGORY } = load('src/lib/savings-ledger.ts');
 
 const categories = [
   { _id: 'cat-food', name: 'Food', icon: '🍱', isDefault: true },
@@ -28,6 +29,7 @@ const entries = [
   // Income, transfers, and future entries must be excluded from budget spend.
   { _id: '3', amount: 5000, categoryId: { _id: '10000000-0000-4000-8000-000000000001', name: 'Salary', icon: '💼', isDefault: true }, date: '2026-11-01', note: '' },
   { _id: '4', amount: 1000, categoryId: TRANSFER_CATEGORY, date: '2026-11-06', note: encodeTransfer('bank', 'mfs', 'bKash', undefined, 'bKash') },
+  { _id: '4b', amount: 5000, categoryId: SAVING_CATEGORY, date: '2026-11-06', note: encodeSaving({ kind: 'plan', title: 'Old DPS', note: '', funded: false }) },
   { _id: '5', amount: 900, categoryId: categories[0], date: '2026-11-28', note: '' },
 ];
 

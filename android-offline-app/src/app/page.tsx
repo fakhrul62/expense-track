@@ -17,6 +17,7 @@ import BudgetModal from "@/components/BudgetModal";
 import CategoryIcon from "@/components/CategoryIcon";
 import DeleteConfirmModal from "@/components/DeleteConfirmModal";
 import { computeBudgetSummary, readBudgets, type BudgetConfig } from "@/lib/budgets";
+import { useModal } from "@/lib/use-modal";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Plus,
@@ -40,6 +41,7 @@ export default function DashboardPage() {
   const [incomeCategories, setIncomeCategories] = useState<CategoryType[]>([]);
   const [balance, setBalance] = useState<{ cash: number; bank: number; mfs: number; available: number; mfsProviders: Partial<Record<MfsProvider, number>> }>({ cash: 0, bank: 0, mfs: 0, available: 0, mfsProviders: {} });
   const [isBalanceModalOpen, setIsBalanceModalOpen] = useState(false);
+  useModal(isBalanceModalOpen, () => setIsBalanceModalOpen(false), false);
   const [expenses, setExpenses] = useState<ExpenseItem[]>([]);
   const [categories, setCategories] = useState<CategoryType[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -176,7 +178,7 @@ export default function DashboardPage() {
   const hasBudgets = Boolean(budgetSummary.overall || budgetSummary.perCategory.length);
 
   const monthlyTotal = useMemo(() => {
-    return expenses.reduce((sum, e) => sum + (e.date > todayStr || isIncomeCategory(e.categoryId) || transferDetails(e.note) ? 0 : Math.round(e.amount * 100)), 0) / 100;
+    return expenses.reduce((sum, e) => sum + (e.date > todayStr || isIncomeCategory(e.categoryId) || transferDetails(e.note) || savingDetails(e)?.funded === false ? 0 : Math.round(e.amount * 100)), 0) / 100;
   }, [expenses, todayStr]);
 
   // Group expenses by date (most recent first)
@@ -192,7 +194,7 @@ export default function DashboardPage() {
     const sortedDates = Object.keys(groups).sort((a, b) => b.localeCompare(a));
     const visibleIds = new Set(filteredExpenses.slice(0, visibleCount).map(item => item._id));
     return sortedDates.map((date) => {
-      const dayTotal = groups[date].reduce((sum, item) => sum + (isIncomeCategory(item.categoryId) || transferDetails(item.note) ? 0 : Math.round(item.amount * 100)), 0) / 100;
+      const dayTotal = groups[date].reduce((sum, item) => sum + (isIncomeCategory(item.categoryId) || transferDetails(item.note) || savingDetails(item)?.funded === false ? 0 : Math.round(item.amount * 100)), 0) / 100;
       const items = groups[date].filter(item => visibleIds.has(item._id));
       return {
         date,
@@ -592,6 +594,8 @@ export default function DashboardPage() {
                           : null;
                       const incoming = isIncomeCategory(item.categoryId);
                       const transfer = transferDetails(item.note);
+                      const saving = savingDetails(item);
+                      const historicalSaving = saving?.funded === false;
                       const catName = transfer ? `${walletLabel(transfer.from, false, transfer.fromMfs)} → ${walletLabel(transfer.to, false, transfer.toMfs)}` : incomeLabel(categoryObj?.name || "Expense");
                       const catIcon = transfer ? "⇄" : categoryObj?.icon || "🏷️";
 
@@ -616,7 +620,7 @@ export default function DashboardPage() {
                                 {transfer && <span className="text-orange-700 dark:text-orange-300 mr-1">TRANSFER</span>}
                                 {catName}
                               </h4>
-                              <p className="text-[10px] opacity-60 mt-1">{transfer ? "Wallet transfer" : walletLabel(paymentSource(item), false, moneyDetails(item.note)?.mfsProvider)}</p>
+                              <p className="text-[10px] opacity-60 mt-1">{transfer ? "Wallet transfer" : historicalSaving ? "Existing savings" : walletLabel(paymentSource(item), false, moneyDetails(item.note)?.mfsProvider)}</p>
                               {(transfer ? transfer.note : transactionNote(item)) && (
                                 <p className="font-sans text-xs opacity-75 truncate mt-0.5">
                                   {transfer ? transfer.note : transactionNote(item)}
@@ -628,7 +632,7 @@ export default function DashboardPage() {
                           {/* Right: Amount & Actions */}
                           <div className={`flex gap-2 ${entryView === "grid" ? "flex-wrap items-center justify-between" : "items-center flex-shrink-0"}`}>
                             <div className="font-mono-retro font-bold text-sm text-right">
-                              {transfer ? "" : incoming ? "+" : "-"}৳{item.amount.toFixed(2)}
+                              {transfer || historicalSaving ? "" : incoming ? "+" : "-"}৳{item.amount.toFixed(2)}
                             </div>
 
                             {/* Action icons */}

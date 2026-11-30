@@ -1,5 +1,6 @@
 import type { CategoryType, ExpenseItem } from "@/components/ExpenseModal";
 import { isIncomeCategory } from "@/lib/income";
+import { savingDetails } from "@/lib/savings-ledger";
 import { transferDetails } from "@/lib/wallet";
 
 export interface BudgetConfig {
@@ -67,7 +68,7 @@ export function computeBudgetSummary(
   const byCategoryCents = new Map<string, number>();
 
   for (const entry of entries) {
-    if (entry.date > today || isIncomeCategory(entry.categoryId) || transferDetails(entry.note)) continue;
+    if (entry.date > today || isIncomeCategory(entry.categoryId) || transferDetails(entry.note) || savingDetails(entry)?.funded === false) continue;
     const cents = Math.round(entry.amount * 100);
     totalCents += cents;
     const catId = typeof entry.categoryId === "string" ? entry.categoryId : entry.categoryId._id;
