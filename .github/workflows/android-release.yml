@@ -2,12 +2,6 @@ name: Build & Sign Android APK
 
 on:
   workflow_dispatch:
-  push:
-    branches: [feat/beta-update-channel]
-    paths:
-      - "android-offline-app/package.json"
-      - "android-offline-app/android/app/build.gradle"
-      - ".github/workflows/android-release.yml"
 
 permissions:
   contents: write
