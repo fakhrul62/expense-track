@@ -1,15 +1,17 @@
 "use client";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
-import { appUpdater, updateAvailable, type UpdateState } from "@/lib/app-updater";
+import { appUpdater, isBetaPreference, setBetaPreference, updateAvailable, type UpdateState } from "@/lib/app-updater";
 
 interface Updates {
   platform: "loading" | "android" | "web";
   info: UpdateState | null;
   checked: boolean;
   available: boolean;
+  beta: boolean;
+  setBeta: (enabled: boolean) => void;
   publish: (value: UpdateState) => void;
-  check: (force?: boolean) => Promise<UpdateState | null>;
+  check: (force?: boolean, betaOverride?: boolean) => Promise<UpdateState | null>;
   lock: <T>(operation: () => Promise<T>) => Promise<T>;
 }
 const UpdateContext = createContext<Updates | null>(null);
@@ -18,6 +20,8 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
   const [platform, setPlatform] = useState<Updates["platform"]>("loading");
   const [info, setInfo] = useState<UpdateState | null>(null);
   const [checked, setChecked] = useState(false);
+  const [beta, setBetaState] = useState<boolean>(() => isBetaPreference());
+  const betaRef = useRef(beta);
   const state = useRef<UpdateState | null>(null);
   const mounted = useRef(false);
   const pending = useRef<Promise<UpdateState | null> | null>(null);
@@ -28,23 +32,32 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
     state.current = { ...value, available, ready: available && value.ready };
     if (mounted.current) setInfo(state.current);
   }, []);
-  const check = useCallback((force = true): Promise<UpdateState | null> => {
+  const check = useCallback((force = true, betaOverride?: boolean): Promise<UpdateState | null> => {
+    const useBeta = betaOverride ?? betaRef.current;
     if (Capacitor.getPlatform() !== "android" || operating.current || (!force && !navigator.onLine)) return Promise.resolve(state.current);
     if (pending.current) return pending.current;
+    const channel = useBeta ? "beta" : "stable";
     let lastSuccess = 0;
-    try { lastSuccess = Number(localStorage.getItem(`exptrack:update-check:${state.current?.currentCode}`)) || 0; } catch { /* Storage can be unavailable. */ }
+    try { lastSuccess = Number(localStorage.getItem(`exptrack:update-check:${state.current?.currentCode}:${channel}`)) || 0; } catch { /* Storage can be unavailable. */ }
     if (!force && (Date.now() < nextAttempt.current || (lastSuccess > 0 && lastSuccess <= Date.now() && Date.now() - lastSuccess < INTERVAL))) return Promise.resolve(state.current);
     nextAttempt.current = Date.now() + 5 * 60 * 1000;
-    const request = appUpdater.check().then(value => {
+    const request = appUpdater.check({ beta: useBeta }).then(value => {
       publish(value);
       if (mounted.current) setChecked(true);
       nextAttempt.current = Date.now() + INTERVAL;
-      try { localStorage.setItem(`exptrack:update-check:${value.currentCode}`, String(Date.now())); } catch { /* Keep the in-memory cooldown. */ }
+      try { localStorage.setItem(`exptrack:update-check:${value.currentCode}:${channel}`, String(Date.now())); } catch { /* Keep the in-memory cooldown. */ }
       return value;
     }).finally(() => { if (pending.current === request) pending.current = null; });
     pending.current = request;
     return request;
   }, [publish]);
+  const setBeta = useCallback((enabled: boolean) => {
+    betaRef.current = enabled;
+    setBetaPreference(enabled);
+    setBetaState(enabled);
+    nextAttempt.current = 0;
+    void check(true, enabled).catch(() => undefined);
+  }, [check]);
   const lock = useCallback(async <T,>(operation: () => Promise<T>): Promise<T> => {
     if (operating.current) throw new Error("An update operation is already running.");
     operating.current = true;
@@ -69,7 +82,7 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
     const timer = window.setInterval(resume, INTERVAL);
     return () => { mounted.current = false; clearInterval(timer); window.removeEventListener("exptrack:resume", resume); window.removeEventListener("online", resume); document.removeEventListener("visibilitychange", resume); };
   }, [check, publish]);
-  return <UpdateContext.Provider value={{platform,info,checked,available:updateAvailable(info),publish,check,lock}}>{children}</UpdateContext.Provider>;
+  return <UpdateContext.Provider value={{platform,info,checked,available:updateAvailable(info),beta,setBeta,publish,check,lock}}>{children}</UpdateContext.Provider>;
 }
 export function useUpdates() {
   const value = useContext(UpdateContext);

@@ -28,7 +28,8 @@ final class UpdateVerifier {
         return result;
     }
     static void validateSpec(JSONObject spec) throws Exception {
-        if (!(spec.getString("commit").equals("main") || spec.getString("commit").matches("[a-f0-9]{40}")) || !spec.getString("version").matches("[0-9]+\\.[0-9]+\\.[0-9]+(?:-debug)?") || spec.getLong("code") < 1 || spec.getLong("code") > Integer.MAX_VALUE || !spec.getString("sha256").matches("[a-f0-9]{64}")) throw new IllegalArgumentException("GitHub returned invalid update details. Try checking again.");
+        String commit = spec.getString("commit");
+        if (!(commit.equals("main") || commit.equals("dev") || commit.matches("[a-f0-9]{40}")) || !spec.getString("version").matches("[0-9]+\\.[0-9]+\\.[0-9]+(?:-beta\\.[0-9]+|-debug)?") || spec.getLong("code") < 1 || spec.getLong("code") > Integer.MAX_VALUE || !spec.getString("sha256").matches("[a-f0-9]{64}")) throw new IllegalArgumentException("GitHub returned invalid update details. Try checking again.");
     }
     static void verify(Context context, File apk, JSONObject spec) throws Exception {
         validateSpec(spec);
