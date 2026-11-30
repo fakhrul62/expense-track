@@ -46,7 +46,13 @@ public class AppUpdaterPlugin extends Plugin {
             try { UpdateVerifier.verify(getContext(), apk(), candidate); ready = true; } catch (Exception ignored) { prefs().edit().remove("downloadedHash").apply(); }
         }
         result.put("ready", ready);
-        if (candidate != null) { result.put("latestVersion", candidate.getString("version")); result.put("latestCode", candidate.getLong("code")); }
+        if (candidate != null) {
+            result.put("latestVersion", candidate.getString("version"));
+            result.put("latestCode", candidate.getLong("code"));
+            String commit = candidate.optString("commit", "main");
+            result.put("channel", "dev".equals(commit) ? "beta" : "stable");
+            result.put("isBeta", "dev".equals(commit) || candidate.getString("version").contains("-beta."));
+        }
         return result;
     }
     private HttpURLConnection connection(String address) throws Exception {
@@ -76,16 +82,22 @@ public class AppUpdaterPlugin extends Plugin {
     @PluginMethod public void getState(PluginCall call) {
         worker.execute(() -> { try { call.resolve(state()); } catch (Exception error) { call.reject("Could not read update status. Please check for updates again."); } });
     }
+    private JSONObject fetchBranchSpec(String branch) throws Exception {
+        JSONObject result = new JSONObject(text(raw(branch, "android-update.json")));
+        result.put("commit", branch);
+        UpdateVerifier.validateSpec(result);
+        return result;
+    }
     @PluginMethod public void check(PluginCall call) {
         if (!working.compareAndSet(false, true)) { call.reject("An update operation is already running."); return; }
+        boolean includeBeta = Boolean.TRUE.equals(call.getBoolean("beta", false));
         worker.execute(() -> {
             try {
                 // A single CDN descriptor identifies the release. Versioned APK paths,
                 // checksum and archive verification prevent mismatched files during pushes.
                 JSONObject candidate;
                 try {
-                    candidate = new JSONObject(text(raw("main", "android-update.json")));
-                    candidate.put("commit", "main");
+                    candidate = fetchBranchSpec("main");
                 } catch (FileNotFoundException legacyRelease) {
                     String gradle = text(raw("main", "android/app/build.gradle"));
                     String version = match(gradle, "versionName\\s+\"([0-9]+\\.[0-9]+\\.[0-9]+)\"");
@@ -94,6 +106,12 @@ public class AppUpdaterPlugin extends Plugin {
                     String[] parts = text(raw("main", "dist/" + filename + ".sha256")).trim().split("\\s+");
                     if (parts.length != 2 || !parts[1].equals(filename)) throw new IOException("Invalid update checksum file.");
                     candidate = new JSONObject().put("commit", "main").put("version", version).put("code", code).put("sha256", parts[0].toLowerCase(java.util.Locale.ROOT));
+                }
+                if (includeBeta) {
+                    try {
+                        JSONObject betaCandidate = fetchBranchSpec("dev");
+                        if (betaCandidate.getLong("code") > candidate.getLong("code")) candidate = betaCandidate;
+                    } catch (Exception ignoredBeta) { /* Fall back to stable release if dev descriptor is unavailable. */ }
                 }
                 UpdateVerifier.validateSpec(candidate);
                 if (!prefs().edit().putString("candidate", candidate.toString()).commit()) throw new IOException("Could not save update details.");
