@@ -1,15 +1,18 @@
 "use client";
 
-import { addCategory } from "@/lib/local-store";
+import { addCategory, updateCategory } from "@/lib/local-store";
+import { type CategoryType } from "@/components/ExpenseModal";
+import CategoryIcon from "@/components/CategoryIcon";
 import { useModal } from "@/lib/use-modal";
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { X, Tag } from "lucide-react";
+import { X, Tag, Upload } from "lucide-react";
 
 interface CategoryModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
+  editingCategory?: CategoryType | null;
 }
 
 const PRESET_EMOJIS = [
@@ -25,14 +28,78 @@ function CategoryForm({
   isOpen,
   onClose,
   onSuccess,
+  editingCategory,
 }: CategoryModalProps) {
-  const [name, setName] = useState<string>("");
-  const [icon, setIcon] = useState<string>("🏷️");
+  const [name, setName] = useState<string>(() => editingCategory?.name ?? "");
+  const [icon, setIcon] = useState<string>(() => editingCategory?.icon ?? "🏷️");
   const [error, setError] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useModal(isOpen, onClose, loading);
   if (!isOpen) return null;
+
+  const isCustomImage = icon.startsWith("data:image/");
+
+  const handleImageUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setError("");
+
+    const allowed = ["image/png", "image/jpeg", "image/webp", "image/gif", "image/svg+xml"];
+    if (!allowed.includes(file.type)) {
+      setError("Unsupported file type. Choose a PNG, JPG, WebP, GIF, or SVG image.");
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setError("Image is too large (max 2 MB). Choose a smaller image.");
+      return;
+    }
+
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("Could not read the selected file."));
+        reader.onload = () => resolve(String(reader.result ?? ""));
+        reader.readAsDataURL(file);
+      });
+
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onerror = () => reject(new Error("Could not decode this image. Try another PNG or JPG file."));
+        el.onload = () => resolve(el);
+        el.src = dataUrl;
+      });
+
+      const size = 64;
+      const canvas = document.createElement("canvas");
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("Image processing is unavailable in this browser.");
+
+      const scale = Math.min(size / img.width, size / img.height);
+      const w = img.width * scale;
+      const h = img.height * scale;
+      ctx.clearRect(0, 0, size, size);
+      ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
+
+      let encoded = canvas.toDataURL("image/webp", 0.8);
+      if (!encoded.startsWith("data:image/webp") || encoded.length > 8192) {
+        encoded = canvas.toDataURL("image/png");
+      }
+      if (encoded.length > 8192) {
+        encoded = canvas.toDataURL("image/jpeg", 0.7);
+      }
+      if (encoded.length > 8192) {
+        throw new Error("Image is too complex to save as an icon. Try a simpler or smaller image.");
+      }
+      setIcon(encoded);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to upload image. Please try another file.");
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -47,7 +114,8 @@ function CategoryForm({
     setLoading(true);
 
     try {
-      await addCategory(name, icon);
+      if (editingCategory) await updateCategory(editingCategory._id, name, icon);
+      else await addCategory(name, icon);
 
       setName("");
       setIcon("🏷️");
@@ -68,7 +136,7 @@ function CategoryForm({
     <AnimatePresence>
       <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs p-0 sm:p-4">
         <motion.div
-          role="dialog" aria-modal="true" aria-label="New category"
+          role="dialog" aria-modal="true" aria-label={editingCategory ? "Edit category" : "New category"}
           initial={{ y: "100%", opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
           exit={{ y: "100%", opacity: 0 }}
@@ -79,7 +147,7 @@ function CategoryForm({
           <div className="flex items-center justify-between border-b-2 border-[#1C1917] dark:border-[#3F3F46] pb-3 mb-4">
             <h2 className="font-mono-retro font-bold text-base text-[#1C1917] dark:text-[#FBF7EE] flex items-center gap-2">
               <span className="bg-[#FEF08A] dark:bg-[#854D0E] text-[#1C1917] dark:text-[#FBF7EE] px-2 py-0.5 border border-[#1C1917] dark:border-[#3F3F46]">
-                + NEW CATEGORY
+                {editingCategory ? "EDIT CATEGORY" : "+ NEW CATEGORY"}
               </span>
             </h2>
             <button
@@ -128,18 +196,35 @@ function CategoryForm({
                 Icon / Emoji
               </label>
               <div className="flex items-center gap-2 mb-2">
-                <div className="w-12 h-12 flex items-center justify-center text-2xl bg-[#FEF08A] dark:bg-[#854D0E] border-2 border-[#1C1917] dark:border-[#3F3F46] shadow-[2px_2px_0px_0px_#1C1917] dark:shadow-[2px_2px_0px_0px_#000000]">
-                  {icon || "🏷️"}
+                <div className="w-12 h-12 flex items-center justify-center text-2xl bg-[#FEF08A] dark:bg-[#854D0E] border-2 border-[#1C1917] dark:border-[#3F3F46] shadow-[2px_2px_0px_0px_#1C1917] dark:shadow-[2px_2px_0px_0px_#000000] shrink-0 overflow-hidden">
+                  <CategoryIcon icon={icon || "🏷️"} className="w-9 h-9" />
                 </div>
                 <input
                   type="text"
                   placeholder="Emoji"
                   aria-label="Category emoji"
-                  value={icon}
+                  value={isCustomImage ? "" : icon}
                   onChange={(e) => setIcon(e.target.value)}
                   maxLength={16}
-                  className="retro-input text-center text-xl w-24 font-mono-retro"
+                  className="retro-input text-center text-xl !w-20 font-mono-retro shrink-0"
                 />
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                  aria-label="Upload category image"
+                  onChange={handleImageUpload}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="retro-btn-secondary px-3 py-2 text-xs font-mono-retro flex items-center gap-1.5 flex-1 min-w-0 justify-center whitespace-nowrap"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{isCustomImage ? "CHANGE IMAGE" : "UPLOAD IMAGE"}</span>
+                </button>
               </div>
               <div className="grid grid-cols-8 gap-1.5 p-2 border-2 border-[#1C1917] dark:border-[#3F3F46] bg-[#FBF7EE] dark:bg-[#141416]">
                 {PRESET_EMOJIS.map((eItem) => (
@@ -174,7 +259,7 @@ function CategoryForm({
                 disabled={loading}
                 className="retro-btn flex-1 font-mono-retro"
               >
-                {loading ? "SAVING..." : "ADD CATEGORY"}
+                {loading ? "SAVING..." : editingCategory ? "UPDATE CATEGORY" : "ADD CATEGORY"}
               </button>
             </div>
           </form>
