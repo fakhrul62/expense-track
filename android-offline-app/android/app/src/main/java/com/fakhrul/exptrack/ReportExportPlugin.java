@@ -19,7 +19,7 @@ import java.nio.charset.StandardCharsets;
 public class ReportExportPlugin extends Plugin {
     @PluginMethod public void save(PluginCall call) {
         String text=call.getString("text"), filename=call.getString("filename");
-        if(text==null || text.length()>5000000 || filename==null || !filename.matches("EXPTRACK-[0-9-]+-to-[0-9-]+\\.csv")){call.reject("Report is too large or invalid.");return;}
+        if(text==null || text.length()>5000000 || filename==null || !filename.matches("EXPTRACK-[0-9-]+-to-[0-9-]+(?:-(?:cash|bank|mfs))?\\.csv")){call.reject("Report is too large or invalid.");return;}
         Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/csv").putExtra(Intent.EXTRA_TITLE,filename);
         getActivity().runOnUiThread(()->{try { startActivityForResult(call,intent,"saved"); } catch(Exception e){call.reject("Could not open the file picker.",e);}});
     }
