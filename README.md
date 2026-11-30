@@ -3,12 +3,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/fakhrul62/expense-track/raw/refs/heads/main/android-offline-app/dist/EXPTRACK-1.11.3.apk"><img src="docs/readme/download-android.png" alt="Download latest Android app" width="340"></a>
+  <a href="https://github.com/fakhrul62/expense-track/raw/refs/heads/main/android-offline-app/dist/EXPTRACK-1.11.4.apk"><img src="docs/readme/download-android.png" alt="Download latest Android app" width="340"></a>
   <a href="https://expense-track-lovat.vercel.app"><img src="docs/readme/open-web.png" alt="Open the web app" width="280"></a>
 </p>
 
 <p align="center">
-  <strong>v1.11.3</strong> · Android 7.0+ · System WebView 111+<br>
+  <strong>v1.11.4</strong> · Android 7.0+ · System WebView 111+<br>
   <a href="#get-started">Installation</a> · <a href="android-offline-app/VALIDATION-1.11.3.md">Release notes</a> · <a href="android-offline-app/README.md">Developer guide</a>
 </p>
 
@@ -71,7 +71,7 @@ Compare income and expenses by **day, week, month or custom dates**. Explore cha
 
 **3 · Sign in** with Google or create an email/password account, then add your first income or expense.
 
-Google sign-in on Android requires Google Play services. Install updates over your existing app to retain local records. Future releases are available through **Config → Updates**. [APK checksum](android-offline-app/dist/EXPTRACK-1.11.3.apk.sha256) · [Update guide](android-offline-app/UPDATES.md)
+Google sign-in on Android requires Google Play services. Install updates over your existing app to retain local records. Future releases are available through **Config → Updates**. [APK checksum](android-offline-app/dist/EXPTRACK-1.11.4.apk.sha256) · [Update guide](android-offline-app/UPDATES.md)
 
 <details>
 <summary><strong>How balances, loans and sync work</strong></summary>

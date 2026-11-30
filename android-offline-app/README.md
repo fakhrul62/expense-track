@@ -1,6 +1,6 @@
 # EXPTRACK — developer guide
 
-**[Download the latest Android app — v1.11.3](https://github.com/fakhrul62/expense-track/raw/refs/heads/main/android-offline-app/dist/EXPTRACK-1.11.3.apk)** · [Web app](https://expense-track-lovat.vercel.app) · [Project overview](https://github.com/fakhrul62/expense-track#readme)
+**[Download the latest Android app — v1.11.4](https://github.com/fakhrul62/expense-track/raw/refs/heads/main/android-offline-app/dist/EXPTRACK-1.11.4.apk)** · [Web app](https://expense-track-lovat.vercel.app) · [Project overview](https://github.com/fakhrul62/expense-track#readme)
 
 EXPTRACK combines a Next.js web application and account/sync API with a Capacitor Android app. Android entries use private SQLite storage; the browser uses IndexedDB. Both sync an account's ledger through MongoDB Atlas.
 
@@ -83,7 +83,7 @@ Update the download links in both repository READMEs when publishing a new APK. 
 
 ## Release information
 
-Current documented release: **v1.11.3 · Android code 21**.
+Current documented release: **v1.11.4 · Android code 22**.
 
 It includes separate bank/cash wallets, Borrowed/Lent flows, installment collections and repayments, reports and exports, configurable reminders, coordinated themes/fonts, grouped settings, an update badge and the financial QC fixes.
 
