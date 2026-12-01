@@ -13,10 +13,8 @@ import Navbar from "@/components/Navbar";
 import BottomNav from "@/components/BottomNav";
 import ExpenseModal, { CategoryType, ExpenseItem } from "@/components/ExpenseModal";
 import TransferModal from "@/components/TransferModal";
-import BudgetModal from "@/components/BudgetModal";
 import CategoryIcon from "@/components/CategoryIcon";
 import DeleteConfirmModal from "@/components/DeleteConfirmModal";
-import { computeBudgetSummary, readBudgets, type BudgetConfig } from "@/lib/budgets";
 import { useModal } from "@/lib/use-modal";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -26,7 +24,6 @@ import {
   Trash2,
   Copy,
   ArrowLeftRight,
-  Target,
   ChevronLeft,
   ChevronRight,
   List,
@@ -75,8 +72,6 @@ export default function DashboardPage() {
   const [duplicatingExpense, setDuplicatingExpense] = useState<ExpenseItem | null>(null);
   const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
   const [editingTransfer, setEditingTransfer] = useState<ExpenseItem | null>(null);
-  const [isBudgetModalOpen, setIsBudgetModalOpen] = useState(false);
-  const [budgetConfig, setBudgetConfig] = useState<BudgetConfig>(() => readBudgets(user?.id));
   const [deletingExpenseId, setDeletingExpenseId] = useState<string | null>(null);
   const [deleteLoading, setDeleteLoading] = useState(false);
 
@@ -170,12 +165,6 @@ export default function DashboardPage() {
       return true;
     });
   }, [expenses, searchQuery, typeFilter, sourceFilter, categoryFilter]);
-
-  const budgetSummary = useMemo(
-    () => computeBudgetSummary(expenses, categories, budgetConfig, todayStr),
-    [expenses, categories, budgetConfig, todayStr],
-  );
-  const hasBudgets = Boolean(budgetSummary.overall || budgetSummary.perCategory.length);
 
   const monthlyTotal = useMemo(() => {
     return expenses.reduce((sum, e) => sum + (e.date > todayStr || isIncomeCategory(e.categoryId) || transferDetails(e.note) || savingDetails(e)?.funded === false ? 0 : Math.round(e.amount * 100)), 0) / 100;
@@ -288,54 +277,56 @@ export default function DashboardPage() {
 
       <main className="flex-1 max-w-2xl w-full mx-auto px-4 pt-4 pb-12 space-y-5">
         {/* Month Selector Bar */}
-        <section className="retro-box month-selector flex items-center justify-between">
+        <section className="retro-box month-selector flex items-center justify-between gap-2">
           <button
             onClick={() => changeMonth(-1)}
-            className="retro-btn-secondary p-2 min-h-[38px] min-w-[38px]"
+            className="retro-btn-secondary p-2 min-h-[38px] min-w-[38px] shrink-0"
             title="Previous Month"
             aria-label="Previous Month"
           >
             <ChevronLeft className="w-5 h-5" />
           </button>
-          <div className="flex items-center gap-2 font-mono-retro font-black text-sm sm:text-base">
-            <Calendar className="w-4 h-4 text-[#EA580C] dark:text-[#F97316]" />
-            <span>{formatMonthTitle(selectedMonth)}</span>
+          <div className="flex items-center gap-2 font-mono-retro font-black text-sm sm:text-base min-w-0">
+            <Calendar className="w-4 h-4 text-[#EA580C] dark:text-[#F97316] shrink-0" />
+            <span className="truncate">{formatMonthTitle(selectedMonth)}</span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
             {selectedMonth !== currentMonth && (
               <button
                 type="button"
                 onClick={() => { setVisibleCount(60); setSelectedMonth(currentMonth); }}
-                className="retro-btn-secondary px-2 py-0.5 text-[10px] font-mono-retro"
+                className="retro-btn-secondary px-2.5 py-1.5 min-h-[38px] text-[10px] font-mono-retro font-bold"
               >
                 TODAY
               </button>
             )}
+            <button
+              onClick={() => changeMonth(1)}
+              className="retro-btn-secondary p-2 min-h-[38px] min-w-[38px]"
+              title="Next Month"
+              aria-label="Next Month"
+            >
+              <ChevronRight className="w-5 h-5" />
+            </button>
           </div>
-          <button
-            onClick={() => changeMonth(1)}
-            className="retro-btn-secondary p-2 min-h-[38px] min-w-[38px]"
-            title="Next Month"
-            aria-label="Next Month"
-          >
-            <ChevronRight className="w-5 h-5" />
-          </button>
         </section>
         <section aria-label="Your balances" className="space-y-3">
           <div className="flex items-center justify-between gap-2"><h2 className="text-xs font-bold uppercase tracking-wider opacity-70">YOUR MONEY</h2><div className="flex items-center gap-2"><button type="button" className="retro-btn-secondary px-3 text-xs flex items-center gap-1" onClick={() => { setEditingTransfer(null); setIsTransferModalOpen(true); }}><ArrowLeftRight className="w-3.5 h-3.5" /> TRANSFER</button><button className="retro-btn px-3 text-xs" onClick={() => { setIncomeMode(true); setEditingExpense(null); setDuplicatingExpense(null); setIsExpenseModalOpen(true); }}>+ ADD MONEY</button></div></div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-3">
             <button
               type="button"
               onClick={() => setIsBalanceModalOpen(true)}
               aria-label="View balance breakdown"
-              className="retro-box w-full p-4 wallet-card flex items-center justify-between gap-2 cursor-pointer hover:bg-[#FEF08A]/25 dark:hover:bg-[#3F3F46]/40 transition-colors"
+              className="retro-box w-full p-3 sm:p-4 wallet-card text-left flex flex-col justify-between gap-1.5 cursor-pointer hover:bg-[#FEF08A]/25 dark:hover:bg-[#3F3F46]/40 transition-colors min-w-0"
             >
-              <span className="text-xs font-mono-retro font-bold opacity-80 uppercase shrink-0">TOTAL BALANCE</span>
-              <span data-testid="total-balance" className="font-mono-retro font-black text-lg sm:text-xl tabular-nums break-all text-right">
+              <span className="text-[11px] font-mono-retro font-bold opacity-75 uppercase">TOTAL BALANCE</span>
+              <span data-testid="total-balance" className="font-mono-retro font-black text-lg sm:text-2xl tabular-nums break-all">
                 ৳ {balance.available.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </span>
             </button>
-            <div className="retro-box w-full p-4 wallet-card flex items-center justify-between gap-2">
-              <span className="text-xs font-mono-retro font-bold opacity-80 uppercase shrink-0">CASH BALANCE</span>
-              <span data-testid="cash-balance" className="font-mono-retro font-black text-lg sm:text-xl tabular-nums break-all text-right">
+            <div className="retro-box w-full p-3 sm:p-4 wallet-card flex flex-col justify-between gap-1.5 min-w-0">
+              <span className="text-[11px] font-mono-retro font-bold opacity-75 uppercase">CASH BALANCE</span>
+              <span data-testid="cash-balance" className="font-mono-retro font-black text-lg sm:text-2xl tabular-nums break-all">
                 ৳ {balance.cash.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </span>
             </div>
@@ -369,60 +360,6 @@ export default function DashboardPage() {
               ৳ {monthlyTotal.toLocaleString("en-US", { minimumFractionDigits: 2 })}
             </div>
           </div>
-        </section>
-
-        {/* Budgets Section */}
-        <section aria-label="Monthly budgets" className="retro-box p-4 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="font-mono-retro font-bold text-xs flex items-center gap-1.5">
-              <Target className="w-4 h-4" />
-              <span>BUDGETS</span>
-            </h2>
-            <button type="button" onClick={() => setIsBudgetModalOpen(true)} className="retro-btn-secondary px-2.5 py-1 text-[11px] font-mono-retro">
-              {hasBudgets ? "EDIT BUDGETS" : "SET BUDGETS"}
-            </button>
-          </div>
-          {!hasBudgets ? (
-            <p className="text-xs opacity-70">Set a monthly or category spending limit to track your pace.</p>
-          ) : (
-            <div className="space-y-3">
-              {budgetSummary.overall && (
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="font-mono-retro font-bold">Monthly Limit</span>
-                    <span className="font-mono-retro tabular-nums">
-                      ৳{budgetSummary.overall.spent.toLocaleString("en-US", { minimumFractionDigits: 2 })} / ৳{budgetSummary.overall.limit.toLocaleString("en-US", { minimumFractionDigits: 2 })} ({budgetSummary.overall.percent}%)
-                    </span>
-                  </div>
-                  <div className="h-2 bg-current/10 rounded-full overflow-hidden" role="progressbar" aria-label="Monthly budget progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, budgetSummary.overall.percent)}>
-                    <div className={`h-full rounded-full ${budgetSummary.overall.level === "over" ? "bg-red-600" : budgetSummary.overall.level === "warning" ? "bg-amber-500" : "bg-teal-600"}`} style={{ width: `${Math.min(100, budgetSummary.overall.percent)}%` }} />
-                  </div>
-                  <p className={`text-[11px] font-mono-retro ${budgetSummary.overall.level === "over" ? "text-red-700 dark:text-red-300 font-bold" : "opacity-75"}`}>
-                    {budgetSummary.overall.remaining < 0
-                      ? `Over budget by ৳${Math.abs(budgetSummary.overall.remaining).toLocaleString("en-US", { minimumFractionDigits: 2 })}`
-                      : `৳${budgetSummary.overall.remaining.toLocaleString("en-US", { minimumFractionDigits: 2 })} remaining`}
-                  </p>
-                </div>
-              )}
-              {budgetSummary.perCategory.length > 0 && (
-                <ul className="space-y-2 border-t border-current/15 pt-2.5">
-                  {budgetSummary.perCategory.map((cat) => (
-                    <li key={cat.id} className="space-y-1">
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="truncate flex items-center gap-1.5"><CategoryIcon icon={cat.icon} className="w-4 h-4" />{cat.name}</span>
-                        <span className="font-mono-retro tabular-nums shrink-0">
-                          ৳{cat.spent.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 })} / ৳{cat.limit.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 })} ({cat.percent}%)
-                        </span>
-                      </div>
-                      <div className="h-1.5 bg-current/10 rounded-full overflow-hidden">
-                        <div className={`h-full rounded-full ${cat.level === "over" ? "bg-red-600" : cat.level === "warning" ? "bg-amber-500" : "bg-orange-600"}`} style={{ width: `${Math.min(100, cat.percent)}%` }} />
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
         </section>
 
         {/* Expenses Header & Add trigger */}
@@ -698,17 +635,6 @@ export default function DashboardPage() {
         onSuccess={fetchExpenses}
         editingTransfer={editingTransfer}
       />
-
-      {user && (
-        <BudgetModal
-          isOpen={isBudgetModalOpen}
-          onClose={() => setIsBudgetModalOpen(false)}
-          userId={user.id}
-          categories={categories}
-          initialConfig={budgetConfig}
-          onSaved={setBudgetConfig}
-        />
-      )}
 
       {isBalanceModalOpen && (
         <div

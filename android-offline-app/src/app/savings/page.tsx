@@ -7,7 +7,7 @@ import Navbar from "@/components/Navbar";
 import BottomNav from "@/components/BottomNav";
 import ExpenseModal, { type CategoryType, type ExpenseItem } from "@/components/ExpenseModal";
 import PaymentSourcePicker from "@/components/PaymentSourcePicker";
-import { addSaving, depositSaving, deleteSaving, deleteSavingDeposit, getTransactions, getCategories, localDate, errorMessage } from "@/lib/local-store";
+import { addSaving, depositSaving, deleteSaving, deleteSavingDeposit, getBalance, getTransactions, getCategories, localDate, errorMessage } from "@/lib/local-store";
 import { savingDetails, savingSummaries, type SavingFrequency, type SavingSummary } from "@/lib/savings-ledger";
 import { paymentSource, walletLabel, type MfsProvider, type PaymentSource } from "@/lib/wallet";
 import { useAuth } from "@/context/AuthContext";
@@ -308,6 +308,13 @@ function SavingForm({ plan, onClose, onSuccess }: { plan?: SavingSummary; onClos
     setBusy(true);
     setError("");
     try {
+      if (plan || funded) {
+        const bal = await getBalance();
+        const availCents = Math.round(bal[source] * 100);
+        if (Math.round(Number(amount) * 100) > availCents) {
+          throw new Error(`Insufficient ${walletLabel(source)} balance (৳${(availCents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} available).`);
+        }
+      }
       if (plan) {
         await depositSaving(plan._id, Number(amount), date, note, source, source === "mfs" ? mfsProvider : undefined);
       } else {
