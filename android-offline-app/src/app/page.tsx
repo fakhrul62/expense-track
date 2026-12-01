@@ -365,26 +365,26 @@ export default function DashboardPage() {
         </section>
 
         {/* Expenses Header & Add trigger */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-[#1C1917] dark:border-[#3F3F46] pb-2 pt-2">
-          <h2 className="font-mono-retro font-bold text-xs sm:text-sm flex items-center gap-2 shrink-0">
-            <span className="bg-[#FEF08A] dark:bg-[#854D0E] text-[#1C1917] dark:text-[#FBF7EE] px-2 py-0.5 border border-[#1C1917] dark:border-[#3F3F46]">
+        <div className="flex items-center justify-between gap-2 border-b-2 border-[#1C1917] dark:border-[#3F3F46] pb-2 pt-2">
+          <h2 className="font-mono-retro font-bold text-[11px] sm:text-sm flex items-center gap-1.5 shrink-0">
+            <span className="bg-[#FEF08A] dark:bg-[#854D0E] text-[#1C1917] dark:text-[#FBF7EE] px-1.5 sm:px-2 py-0.5 border border-[#1C1917] dark:border-[#3F3F46]">
               TRANSACTIONS
             </span>
-            <span className="text-xs opacity-70 font-normal">
+            <span className="text-[11px] sm:text-xs opacity-70 font-normal">
               ({hasActiveFilters ? `${filteredExpenses.length}/${expenses.length}` : expenses.length})
             </span>
           </h2>
 
-          <div className="flex items-center gap-2 ml-auto shrink-0">
-            <div role="group" aria-label="Daily entry view" className="flex gap-1.5">
-              <button aria-label="List view" aria-pressed={entryView === "list"} onClick={() => changeEntryView("list")} className={`retro-btn-secondary p-1.5 sm:p-2 min-h-[36px] min-w-[36px] ${entryView === "list" ? "bg-[#FEF08A] dark:bg-[#854D0E]" : ""}`}><List className="w-4 h-4" /></button>
-              <button aria-label="Grid view" aria-pressed={entryView === "grid"} onClick={() => changeEntryView("grid")} className={`retro-btn-secondary p-1.5 sm:p-2 min-h-[36px] min-w-[36px] ${entryView === "grid" ? "bg-[#FEF08A] dark:bg-[#854D0E]" : ""}`}><LayoutGrid className="w-4 h-4" /></button>
+          <div className="flex items-center gap-2 shrink-0">
+            <div role="group" aria-label="Daily entry view" className="flex gap-1">
+              <button aria-label="List view" aria-pressed={entryView === "list"} onClick={() => changeEntryView("list")} className={`retro-btn-secondary p-1.5 sm:p-2 min-h-[34px] min-w-[34px] sm:min-h-[36px] sm:min-w-[36px] ${entryView === "list" ? "bg-[#FEF08A] dark:bg-[#854D0E]" : ""}`}><List className="w-4 h-4" /></button>
+              <button aria-label="Grid view" aria-pressed={entryView === "grid"} onClick={() => changeEntryView("grid")} className={`retro-btn-secondary p-1.5 sm:p-2 min-h-[34px] min-w-[34px] sm:min-h-[36px] sm:min-w-[36px] ${entryView === "grid" ? "bg-[#FEF08A] dark:bg-[#854D0E]" : ""}`}><LayoutGrid className="w-4 h-4" /></button>
             </div>
             <button
               onClick={handleOpenAddExpense}
-              className="retro-btn text-xs px-2.5 sm:px-3 py-1.5 font-mono-retro rounded-none flex items-center gap-1 min-h-[36px]"
+              className="retro-btn text-[11px] sm:text-xs px-2 sm:px-3 py-1.5 font-mono-retro rounded-none flex items-center gap-1 min-h-[34px] sm:min-h-[36px]"
             >
-              <Plus className="w-4 h-4 stroke-[3]" />
+              <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[3]" />
               <span>EXPENSE</span>
             </button>
           </div>
