@@ -233,9 +233,9 @@ html.dark .expense-row:hover { background: #282F35 !important; }
   max-width: 42rem;
   margin: 0 auto;
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 6px;
-  padding: 8px 10px 10px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  padding: 10px 16px 12px;
 }
 .bottom-nav-bg .bottom-nav-item {
   display: flex;
@@ -256,8 +256,8 @@ html.dark .expense-row:hover { background: #282F35 !important; }
   text-decoration: none;
   transition: background-color 150ms ease, color 150ms ease;
 }
-.bottom-nav-item svg { width: 18px; height: 18px; flex-shrink: 0; }
-.bottom-nav-item span { font-size: 9px; line-height: 11px; }
+.bottom-nav-item svg { width: 20px; height: 20px; flex-shrink: 0; }
+.bottom-nav-item span { font-size: 10px; line-height: 12px; }
 .update-badge { position:absolute; top:-5px; right:-9px; display:inline-flex; align-items:center; justify-content:center; width:14px; height:14px; border-radius:50%; border:1px solid var(--look-card,#fffdf9); background:var(--look-accent,#b94308); color:var(--look-on,#fff); pointer-events:none; }
 .update-badge svg, .bottom-nav-item .update-badge svg { width:9px; height:9px; stroke-width:3; }
 html.dark[data-look="retro"] .update-badge { background:#ff9a57; color:#24170e; border-color:#202428; }

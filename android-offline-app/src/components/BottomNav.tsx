@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Home, Plus, Settings, HandCoins, PiggyBank } from "lucide-react";
+import { Home, Plus, Settings, HandCoins } from "lucide-react";
 import UpdateBadge from "@/components/UpdateBadge";
 
 interface BottomNavProps {
@@ -19,9 +19,6 @@ export default function BottomNav({ onOpenAddExpense }: BottomNavProps) {
         </Link>
         <Link href="/loans" aria-current={pathname === "/loans" ? "page" : undefined} className="bottom-nav-item">
           <HandCoins aria-hidden="true" /><span>LOANS</span>
-        </Link>
-        <Link href="/savings" aria-current={pathname === "/savings" ? "page" : undefined} className="bottom-nav-item">
-          <PiggyBank aria-hidden="true" /><span>SAVINGS</span>
         </Link>
         <button type="button" onClick={onOpenAddExpense} aria-label="Add Expense" className="bottom-nav-item bottom-nav-add">
           <Plus aria-hidden="true" /><span>ADD</span>

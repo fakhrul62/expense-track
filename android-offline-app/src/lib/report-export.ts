@@ -3,7 +3,7 @@ import { makeReport, reportCSV, reportHTML } from "@/lib/reports";
 const native = registerPlugin<{ save(options:{text:string;filename:string}):Promise<{cancelled?:boolean}>; print(options:{html:string}):Promise<void> }>("ReportExport");
 type Report = ReturnType<typeof makeReport>;
 export async function exportReport(report:Report) {
-  const text=reportCSV(report),filename=`EXPTRACK-${report.start}-to-${report.end}${report.source==="all"?"":`-${report.source}`}.csv`;
+  const text=reportCSV(report),filename=`EXPTRACK-${report.start}-to-${report.end}.csv`;
   if(Capacitor.isNativePlatform()){const result=await native.save({text,filename});return result.cancelled?"Export cancelled.":"Report saved to your chosen folder.";}
   const url=URL.createObjectURL(new Blob([text],{type:"text/csv;charset=utf-8"})),a=document.createElement('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),3000);return "CSV download started.";
 }
