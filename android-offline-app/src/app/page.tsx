@@ -277,40 +277,40 @@ export default function DashboardPage() {
 
       <main className="flex-1 max-w-2xl w-full mx-auto px-4 pt-4 pb-12 space-y-5">
         {/* Month Selector Bar */}
-        <section className="space-y-2">
-          <div className="retro-box month-selector flex items-center justify-between gap-2">
+        <section className="retro-box month-selector flex items-center justify-between gap-2">
+          <button
+            onClick={() => changeMonth(-1)}
+            className="retro-btn-secondary p-2 min-h-[38px] min-w-[38px] shrink-0"
+            title="Previous Month"
+            aria-label="Previous Month"
+          >
+            <ChevronLeft className="w-5 h-5" />
+          </button>
+          {selectedMonth !== currentMonth ? (
             <button
-              onClick={() => changeMonth(-1)}
-              className="retro-btn-secondary p-2 min-h-[38px] min-w-[38px] shrink-0"
-              title="Previous Month"
-              aria-label="Previous Month"
+              type="button"
+              onClick={() => { setVisibleCount(60); setSelectedMonth(currentMonth); }}
+              title={`Jump to ${formatMonthTitle(currentMonth)}`}
+              aria-label={`Jump to ${formatMonthTitle(currentMonth)}`}
+              className="flex items-center gap-2 font-mono-retro font-black text-sm sm:text-base min-w-0 px-2 py-1 rounded hover:opacity-80 cursor-pointer"
             >
-              <ChevronLeft className="w-5 h-5" />
+              <Calendar className="w-4 h-4 text-[#EA580C] dark:text-[#F97316] shrink-0" />
+              <span className="truncate">{formatMonthTitle(selectedMonth)}</span>
             </button>
-            <div className="flex items-center gap-2 font-mono-retro font-black text-sm sm:text-base min-w-0">
+          ) : (
+            <div className="flex items-center gap-2 font-mono-retro font-black text-sm sm:text-base min-w-0 px-2 py-1">
               <Calendar className="w-4 h-4 text-[#EA580C] dark:text-[#F97316] shrink-0" />
               <span className="truncate">{formatMonthTitle(selectedMonth)}</span>
             </div>
-            <button
-              onClick={() => changeMonth(1)}
-              className="retro-btn-secondary p-2 min-h-[38px] min-w-[38px] shrink-0"
-              title="Next Month"
-              aria-label="Next Month"
-            >
-              <ChevronRight className="w-5 h-5" />
-            </button>
-          </div>
-          {selectedMonth !== currentMonth && (
-            <div className="flex justify-center">
-              <button
-                type="button"
-                onClick={() => { setVisibleCount(60); setSelectedMonth(currentMonth); }}
-                className="retro-btn-secondary px-3 py-1 text-[11px] font-mono-retro font-bold"
-              >
-                Back to {formatMonthTitle(currentMonth)}
-              </button>
-            </div>
           )}
+          <button
+            onClick={() => changeMonth(1)}
+            className="retro-btn-secondary p-2 min-h-[38px] min-w-[38px] shrink-0"
+            title="Next Month"
+            aria-label="Next Month"
+          >
+            <ChevronRight className="w-5 h-5" />
+          </button>
         </section>
         <section aria-label="Your balances" className="space-y-3">
           <div className="flex items-center justify-between gap-2"><h2 className="text-xs font-bold uppercase tracking-wider opacity-70">YOUR MONEY</h2><div className="flex items-center gap-2"><button type="button" className="retro-btn-secondary px-3 text-xs flex items-center gap-1" onClick={() => { setEditingTransfer(null); setIsTransferModalOpen(true); }}><ArrowLeftRight className="w-3.5 h-3.5" /> TRANSFER</button><button className="retro-btn px-3 text-xs" onClick={() => { setIncomeMode(true); setEditingExpense(null); setDuplicatingExpense(null); setIsExpenseModalOpen(true); }}>+ ADD MONEY</button></div></div>
@@ -365,28 +365,28 @@ export default function DashboardPage() {
         </section>
 
         {/* Expenses Header & Add trigger */}
-        <div className="flex items-center justify-between border-b-2 border-[#1C1917] dark:border-[#3F3F46] pb-2 pt-2">
-          <h2 className="font-mono-retro font-bold text-sm flex items-center gap-2">
-            <span className="bg-[#FEF08A] dark:bg-[#854D0E] text-[#1C1917] dark:text-[#FBF7EE] px-2 py-0.5 border border-[#1C1917] dark:border-[#3F3F46]">
+        <div className="flex items-center justify-between gap-2 border-b-2 border-[#1C1917] dark:border-[#3F3F46] pb-2 pt-2">
+          <h2 className="font-mono-retro font-bold text-[11px] sm:text-sm flex items-center gap-1.5 shrink-0">
+            <span className="bg-[#FEF08A] dark:bg-[#854D0E] text-[#1C1917] dark:text-[#FBF7EE] px-1.5 sm:px-2 py-0.5 border border-[#1C1917] dark:border-[#3F3F46]">
               TRANSACTIONS
             </span>
-            <span className="text-xs opacity-70 font-normal">
+            <span className="text-[11px] sm:text-xs opacity-70 font-normal">
               ({hasActiveFilters ? `${filteredExpenses.length}/${expenses.length}` : expenses.length})
             </span>
           </h2>
 
-          <div className="flex items-center gap-3">
-            <div role="group" aria-label="Daily entry view" className="flex gap-1.5">
-              <button aria-label="List view" aria-pressed={entryView === "list"} onClick={() => changeEntryView("list")} className={`retro-btn-secondary p-2 ${entryView === "list" ? "bg-[#FEF08A] dark:bg-[#854D0E]" : ""}`}><List className="w-4 h-4" /></button>
-              <button aria-label="Grid view" aria-pressed={entryView === "grid"} onClick={() => changeEntryView("grid")} className={`retro-btn-secondary p-2 ${entryView === "grid" ? "bg-[#FEF08A] dark:bg-[#854D0E]" : ""}`}><LayoutGrid className="w-4 h-4" /></button>
+          <div className="flex items-center gap-2 shrink-0">
+            <div role="group" aria-label="Daily entry view" className="flex gap-1">
+              <button aria-label="List view" aria-pressed={entryView === "list"} onClick={() => changeEntryView("list")} className={`retro-btn-secondary p-1.5 sm:p-2 min-h-[34px] min-w-[34px] sm:min-h-[36px] sm:min-w-[36px] ${entryView === "list" ? "bg-[#FEF08A] dark:bg-[#854D0E]" : ""}`}><List className="w-4 h-4" /></button>
+              <button aria-label="Grid view" aria-pressed={entryView === "grid"} onClick={() => changeEntryView("grid")} className={`retro-btn-secondary p-1.5 sm:p-2 min-h-[34px] min-w-[34px] sm:min-h-[36px] sm:min-w-[36px] ${entryView === "grid" ? "bg-[#FEF08A] dark:bg-[#854D0E]" : ""}`}><LayoutGrid className="w-4 h-4" /></button>
             </div>
-          <button
-            onClick={handleOpenAddExpense}
-            className="retro-btn text-xs px-3 py-1.5 font-mono-retro rounded-none flex items-center gap-1 min-h-[36px]"
-          >
-            <Plus className="w-4 h-4 stroke-[3]" />
-            <span>EXPENSE</span>
-          </button>
+            <button
+              onClick={handleOpenAddExpense}
+              className="retro-btn text-[11px] sm:text-xs px-2 sm:px-3 py-1.5 font-mono-retro rounded-none flex items-center gap-1 min-h-[34px] sm:min-h-[36px]"
+            >
+              <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[3]" />
+              <span>EXPENSE</span>
+            </button>
           </div>
         </div>
 
@@ -414,7 +414,7 @@ export default function DashboardPage() {
                 </button>
               )}
             </div>
-            <div className="grid grid-cols-[1fr_1fr_1.35fr] gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               <select
                 aria-label="Filter by type"
                 value={typeFilter}
@@ -440,7 +440,7 @@ export default function DashboardPage() {
                 aria-label="Filter by category"
                 value={categoryFilter}
                 onChange={(e) => { setCategoryFilter(e.target.value); setVisibleCount(60); }}
-                className="retro-input py-1.5 px-2 text-[11px] font-mono-retro min-w-0"
+                className="retro-input py-1.5 px-2 text-[11px] font-mono-retro min-w-0 col-span-2 sm:col-span-1"
               >
                 <option value="all">All categories</option>
                 {filterCategories.map((c) => (
