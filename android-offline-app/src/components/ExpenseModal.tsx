@@ -4,9 +4,10 @@ import React, { useRef, useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import { X, Plus, Trash2 } from "lucide-react";
-import { addLoan, getBalance, saveExpense, saveExpenses, localDate, errorMessage } from "@/lib/local-store";
+import { addLoan, getBalance, getCategories, saveExpense, saveExpenses, localDate, errorMessage } from "@/lib/local-store";
 import PaymentSourcePicker from "@/components/PaymentSourcePicker";
 import CategoryIcon from "@/components/CategoryIcon";
+import CategoryModal from "@/components/CategoryModal";
 import { isIncomeCategory } from "@/lib/income";
 import { moneyDetails, moneyNoteCapacity, paymentSource, walletLabel, BANK_CATEGORY, type MfsProvider, type PaymentSource } from "@/lib/wallet";
 import { useModal } from "@/lib/use-modal";
@@ -46,6 +47,8 @@ function ExpenseForm({ income = false, isOpen, onClose, onSuccess, categories, e
   const [insufficient, setInsufficient] = useState<{ source: PaymentSource; mfsProvider?: MfsProvider; available: number; shortfall: number } | null>(null);
   const [loanLender, setLoanLender] = useState("");
   const [loading, setLoading] = useState(false);
+  const [categoryList, setCategoryList] = useState<CategoryType[]>(categories);
+  const [quickCatRowKey, setQuickCatRowKey] = useState<string | null>(null);
   const submitting = useRef(false);
   const form = useRef<HTMLFormElement>(null);
   const active = rows.find(row => row.key === activeKey) ?? rows[0];
@@ -184,8 +187,19 @@ function ExpenseForm({ income = false, isOpen, onClose, onSuccess, categories, e
             </div>
             <div>
               <p className="font-mono-retro text-xs font-bold mb-2">CATEGORY</p>
-              <div role="group" aria-label="Choose category" className="grid grid-cols-4 gap-2 max-h-32 overflow-y-auto p-1 border border-current/20">
-                {categories.map(cat => <button type="button" key={cat._id} title={cat.name} aria-pressed={cat._id === row.categoryId} onClick={() => update(row.key, {categoryId:cat._id, ...(income && cat._id === BANK_CATEGORY ? {source:"bank" as const} : {})})} className={`expense-category flex flex-col items-center justify-center gap-1 p-2 min-h-[52px] min-w-0 border-2 transition-colors ${cat._id === row.categoryId ? "bg-[#EA580C] text-white border-[#1C1917] dark:border-[#AC7146]" : "bg-[#FFFDF9] dark:bg-[#202428] border-current/20"}`}><span aria-hidden="true" className="text-lg"><CategoryIcon icon={cat.icon} className="w-5 h-5" /></span><span className="font-mono-retro text-[9px] sm:text-[10px] truncate max-w-full">{cat.name}</span></button>)}
+              <div role="group" aria-label="Choose category" className="grid grid-cols-4 gap-2 max-h-56 overflow-y-auto p-1.5 border border-current/20">
+                {categoryList.map(cat => <button type="button" key={cat._id} title={cat.name} aria-pressed={cat._id === row.categoryId} onClick={() => update(row.key, {categoryId:cat._id, ...(income && cat._id === BANK_CATEGORY ? {source:"bank" as const} : {})})} className={`expense-category flex flex-col items-center justify-center gap-1 p-2 min-h-[56px] min-w-0 border-2 transition-colors ${cat._id === row.categoryId ? "bg-[#EA580C] text-white border-[#1C1917] dark:border-[#AC7146]" : "bg-[#FFFDF9] dark:bg-[#202428] border-current/20"}`}><span aria-hidden="true" className="text-lg"><CategoryIcon icon={cat.icon} className="w-5 h-5" /></span><span className="font-mono-retro text-[9px] sm:text-[10px] truncate max-w-full">{cat.name}</span></button>)}
+                {!income && (
+                  <button
+                    type="button"
+                    aria-label="Quick add category"
+                    onClick={() => setQuickCatRowKey(row.key)}
+                    className="expense-category flex flex-col items-center justify-center gap-1 p-2 min-h-[56px] min-w-0 border-2 border-dashed border-current/40 opacity-80 hover:opacity-100 transition-opacity"
+                  >
+                    <Plus className="w-4 h-4" aria-hidden="true" />
+                    <span className="font-mono-retro text-[9px] sm:text-[10px] truncate max-w-full">Add</span>
+                  </button>
+                )}
               </div>
             </div>
             <label className="block font-mono-retro text-xs font-bold">NOTE <span className="font-normal opacity-80">(OPTIONAL)</span><input type="text" aria-label="Note" aria-describedby={`note-limit-${row.key}`} aria-invalid={moneyNoteCapacity(row.note, row.source, row.mfsProvider) < 0} maxLength={500} placeholder="What was it for?" value={row.note} onChange={e => update(row.key, {note:e.target.value})} className="retro-input w-full mt-2 text-sm font-normal" /><span id={`note-limit-${row.key}`} className="block text-[10px] font-normal mt-1 opacity-80" role={moneyNoteCapacity(row.note, row.source, row.mfsProvider) < 0 ? "alert" : undefined}>{moneyNoteCapacity(row.note, row.source, row.mfsProvider) < 0 ? `Shorten by ${-moneyNoteCapacity(row.note, row.source, row.mfsProvider)} storage characters` : `${moneyNoteCapacity(row.note, row.source, row.mfsProvider)} storage characters left`} · quotes use extra space</span></label>
@@ -197,6 +211,17 @@ function ExpenseForm({ income = false, isOpen, onClose, onSuccess, categories, e
           <div className="flex gap-3"><button type="button" onClick={onClose} disabled={loading} className="retro-btn-secondary flex-1 font-mono-retro text-xs">CANCEL</button><button type="submit" disabled={loading || rows.some(row => moneyNoteCapacity(row.note, row.source, row.mfsProvider) < 0)} className="retro-btn flex-1 font-mono-retro text-xs">{loading ? "SAVING..." : editingExpense ? "UPDATE" : batch ? `SAVE ALL (${rows.length})` : "SAVE"}</button></div>
         </div>
       </form>
+      <CategoryModal
+        isOpen={!!quickCatRowKey}
+        onClose={() => setQuickCatRowKey(null)}
+        onSuccess={async () => {
+          const prevIds = new Set(categoryList.map(c => c._id));
+          const fresh = await getCategories();
+          setCategoryList(fresh);
+          const created = fresh.find(c => !prevIds.has(c._id));
+          if (created && quickCatRowKey) update(quickCatRowKey, { categoryId: created._id });
+        }}
+      />
     </motion.div>
   </div>;
 }
