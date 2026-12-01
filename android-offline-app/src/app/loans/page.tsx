@@ -6,7 +6,7 @@ import DeleteConfirmModal from "@/components/DeleteConfirmModal";
 import Navbar from "@/components/Navbar";
 import BottomNav from "@/components/BottomNav";
 import ExpenseModal, { type CategoryType, type ExpenseItem } from "@/components/ExpenseModal";
-import { addLoan, repayLoan, deleteLoan, deleteLoanPayment, getTransactions, getCategories, localDate, errorMessage } from "@/lib/local-store";
+import { addLoan, repayLoan, deleteLoan, deleteLoanPayment, getBalance, getTransactions, getCategories, localDate, errorMessage } from "@/lib/local-store";
 import { loanDetails, loanSummaries, loanDirection, type LoanDirection, type LoanSummary } from "@/lib/loan-ledger";
 import { useAuth } from "@/context/AuthContext";
 import PaymentSourcePicker from "@/components/PaymentSourcePicker";
@@ -138,6 +138,15 @@ function LoanForm({ loan, initialDirection, onClose, onSuccess }: { loan?: LoanS
     event.preventDefault(); if (submitting.current) return;
     submitting.current = true; setBusy(true); setError("");
     try {
+      const deducts = loan ? !lent : (lent && received);
+      const val = loan && full ? loan.remaining : Number(amount);
+      if (deducts) {
+        const bal = await getBalance();
+        const availCents = Math.round(bal[source] * 100);
+        if (Math.round(val * 100) > availCents) {
+          throw new Error(`Insufficient ${walletLabel(source)} balance (৳${(availCents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} available).`);
+        }
+      }
       if (loan) await repayLoan(loan._id, full ? loan.remaining : Number(amount), date, note, source, source === "mfs" ? mfsProvider : undefined);
       else await addLoan({ lender, amount: Number(amount), date, note, received, direction, source, ...(source === "mfs" ? { mfsProvider } : {}) });
       await onSuccess(loan ? undefined : direction); onClose();

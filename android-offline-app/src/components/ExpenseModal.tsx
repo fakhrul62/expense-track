@@ -1,12 +1,14 @@
 "use client";
 
 import React, { useRef, useState } from "react";
+import Link from "next/link";
 import { motion } from "framer-motion";
 import { X, Plus, Trash2 } from "lucide-react";
-import { saveExpense, saveExpenses, localDate, errorMessage } from "@/lib/local-store";
+import { addLoan, getBalance, saveExpense, saveExpenses, localDate, errorMessage } from "@/lib/local-store";
 import PaymentSourcePicker from "@/components/PaymentSourcePicker";
 import CategoryIcon from "@/components/CategoryIcon";
-import { moneyDetails, moneyNoteCapacity, paymentSource, BANK_CATEGORY, type MfsProvider, type PaymentSource } from "@/lib/wallet";
+import { isIncomeCategory } from "@/lib/income";
+import { moneyDetails, moneyNoteCapacity, paymentSource, walletLabel, BANK_CATEGORY, type MfsProvider, type PaymentSource } from "@/lib/wallet";
 import { useModal } from "@/lib/use-modal";
 
 export interface CategoryType { _id: string; name: string; icon: string; isDefault: boolean }
@@ -41,6 +43,8 @@ function ExpenseForm({ income = false, isOpen, onClose, onSuccess, categories, e
   const [rows, setRows] = useState<Draft[]>(() => [{ key: crypto.randomUUID(), amount: seed?.amount.toString() ?? "", categoryId: seed ? (typeof seed.categoryId === "object" ? seed.categoryId._id : seed.categoryId) : categories[0]?._id ?? "", note: seedMoney?.note ?? seed?.note ?? "", source: seed ? paymentSource(seed) : income && categories[0]?._id === BANK_CATEGORY ? "bank" : "cash", mfsProvider: seedMoney?.mfsProvider ?? "bKash", date: editingExpense?.date ?? localDate() }]);
   const [activeKey, setActiveKey] = useState(rows[0].key);
   const [error, setError] = useState("");
+  const [insufficient, setInsufficient] = useState<{ source: PaymentSource; mfsProvider?: MfsProvider; available: number; shortfall: number } | null>(null);
+  const [loanLender, setLoanLender] = useState("");
   const [loading, setLoading] = useState(false);
   const submitting = useRef(false);
   const form = useRef<HTMLFormElement>(null);
@@ -55,6 +59,7 @@ function ExpenseForm({ income = false, isOpen, onClose, onSuccess, categories, e
   function update(key: string, patch: Partial<Draft>) {
     setRows(previous => previous.map(row => row.key === key ? { ...row, ...patch } : row));
     setError("");
+    setInsufficient(null);
   }
   function addAnother() {
     if (loading || rows.length >= MAX_EXPENSES || !form.current?.reportValidity()) return;
@@ -77,8 +82,54 @@ function ExpenseForm({ income = false, isOpen, onClose, onSuccess, categories, e
       const invalid = validDraft(row);
       if (invalid) { setActiveKey(row.key); setError(`${batch ? `Expense ${index + 1}: ` : ""}${invalid}`); return; }
     }
+    submitting.current = true; setLoading(true); setError(""); setInsufficient(null);
+    try {
+      if (!income) {
+        const bal = await getBalance();
+        const availableCents: Record<PaymentSource, number> = {
+          cash: Math.round(bal.cash * 100),
+          bank: Math.round(bal.bank * 100),
+          mfs: Math.round(bal.mfs * 100),
+        };
+        if (editingExpense && !isIncomeCategory(editingExpense.categoryId)) {
+          availableCents[paymentSource(editingExpense)] += Math.round(editingExpense.amount * 100);
+        }
+        const neededCents: Record<PaymentSource, number> = { cash: 0, bank: 0, mfs: 0 };
+        for (const row of rows) neededCents[row.source] += Math.round(Number(row.amount) * 100);
+        for (const source of ["cash", "bank", "mfs"] as const) {
+          if (neededCents[source] > availableCents[source]) {
+            const avail = availableCents[source] / 100;
+            const shortfall = (neededCents[source] - availableCents[source]) / 100;
+            const mfsRow = rows.find(r => r.source === "mfs");
+            setInsufficient({ source, mfsProvider: mfsRow?.mfsProvider, available: avail, shortfall });
+            setError(`Insufficient ${walletLabel(source)} balance (৳${avail.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} available, ৳${shortfall.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} short).`);
+            return;
+          }
+        }
+      }
+      const inputs = rows.map(row => ({ amount: Number(row.amount), categoryId: row.categoryId, note: row.note, date: row.date, source: row.source, ...(row.source === "mfs" ? { mfsProvider: row.mfsProvider } : {}) }));
+      if (canBatch) await saveExpenses(inputs, rows.map(row => row.key));
+      else await saveExpense(inputs[0], editingExpense?._id);
+      onSuccess(); onClose();
+    } catch (err) { setError(errorMessage(err)); }
+    finally { submitting.current = false; setLoading(false); }
+  }
+  async function borrowShortfallAndSave() {
+    if (!insufficient || submitting.current) return;
+    const lender = loanLender.trim();
+    if (!lender) { setError("Enter who you borrowed from to add the loan."); return; }
     submitting.current = true; setLoading(true); setError("");
     try {
+      await addLoan({
+        lender,
+        amount: insufficient.shortfall,
+        date: rows[0].date,
+        note: "Covered expense shortfall",
+        received: true,
+        direction: "borrowed",
+        source: insufficient.source,
+        ...(insufficient.source === "mfs" && insufficient.mfsProvider ? { mfsProvider: insufficient.mfsProvider } : {}),
+      });
       const inputs = rows.map(row => ({ amount: Number(row.amount), categoryId: row.categoryId, note: row.note, date: row.date, source: row.source, ...(row.source === "mfs" ? { mfsProvider: row.mfsProvider } : {}) }));
       if (canBatch) await saveExpenses(inputs, rows.map(row => row.key));
       else await saveExpense(inputs[0], editingExpense?._id);
@@ -99,6 +150,31 @@ function ExpenseForm({ income = false, isOpen, onClose, onSuccess, categories, e
       <form ref={form} onSubmit={submit} className="flex flex-col flex-1 min-h-0 overflow-hidden">
         <div className="expense-form-body flex-1 overflow-y-auto px-5 py-4 space-y-4 min-h-0">
           {error && <p role="alert" className="border border-red-700 bg-red-100 dark:bg-red-950 p-3 text-xs text-red-800 dark:text-red-200">{error}</p>}
+          {insufficient && (
+            <div className="retro-box p-3 space-y-2.5 text-xs">
+              <p className="font-mono-retro font-bold">
+                Add ৳{insufficient.shortfall.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} shortfall as a Loan?
+              </p>
+              <input
+                type="text"
+                aria-label="Borrowed from"
+                placeholder="Borrowed from (e.g. Friend, Card)"
+                maxLength={80}
+                disabled={loading}
+                value={loanLender}
+                onChange={e => setLoanLender(e.target.value)}
+                className="retro-input w-full text-xs"
+              />
+              <div className="flex items-center gap-2">
+                <button type="button" disabled={loading} onClick={borrowShortfallAndSave} className="retro-btn flex-1 px-2 py-1.5 text-[11px] font-mono-retro">
+                  BORROW &amp; SAVE
+                </button>
+                <Link href="/loans" onClick={onClose} className="retro-btn-secondary px-2.5 py-1.5 text-[11px] font-mono-retro shrink-0">
+                  GO TO LOANS
+                </Link>
+              </div>
+            </div>
+          )}
           {rows.map((row, index) => <fieldset key={row.key} data-expense-key={row.key} aria-label={`Expense ${index + 1}`} disabled={loading} className={`space-y-4 min-w-0 ${batch ? "expense-stack-card border border-current/25 p-3" : ""}`}>
             {batch && <div className="flex items-center justify-between gap-2"><h3 className="font-mono-retro font-bold text-xs">EXPENSE {index + 1}</h3><button type="button" aria-label={`Remove expense ${index + 1}`} onClick={() => remove(row.key)} className="retro-btn-secondary p-2"><Trash2 size={14} /></button></div>}
             <PaymentSourcePicker value={row.source} mfsProvider={row.mfsProvider} onMfsChange={mfsProvider => update(row.key, {mfsProvider})} income={income} onChange={source => update(row.key, {source})} />
