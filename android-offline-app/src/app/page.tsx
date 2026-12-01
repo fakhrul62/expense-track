@@ -277,38 +277,40 @@ export default function DashboardPage() {
 
       <main className="flex-1 max-w-2xl w-full mx-auto px-4 pt-4 pb-12 space-y-5">
         {/* Month Selector Bar */}
-        <section className="retro-box month-selector flex items-center justify-between gap-2">
-          <button
-            onClick={() => changeMonth(-1)}
-            className="retro-btn-secondary p-2 min-h-[38px] min-w-[38px] shrink-0"
-            title="Previous Month"
-            aria-label="Previous Month"
-          >
-            <ChevronLeft className="w-5 h-5" />
-          </button>
-          <div className="flex items-center gap-2 font-mono-retro font-black text-sm sm:text-base min-w-0">
-            <Calendar className="w-4 h-4 text-[#EA580C] dark:text-[#F97316] shrink-0" />
-            <span className="truncate">{formatMonthTitle(selectedMonth)}</span>
-          </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            {selectedMonth !== currentMonth && (
-              <button
-                type="button"
-                onClick={() => { setVisibleCount(60); setSelectedMonth(currentMonth); }}
-                className="retro-btn-secondary px-2.5 py-1.5 min-h-[38px] text-[10px] font-mono-retro font-bold"
-              >
-                TODAY
-              </button>
-            )}
+        <section className="space-y-2">
+          <div className="retro-box month-selector flex items-center justify-between gap-2">
+            <button
+              onClick={() => changeMonth(-1)}
+              className="retro-btn-secondary p-2 min-h-[38px] min-w-[38px] shrink-0"
+              title="Previous Month"
+              aria-label="Previous Month"
+            >
+              <ChevronLeft className="w-5 h-5" />
+            </button>
+            <div className="flex items-center gap-2 font-mono-retro font-black text-sm sm:text-base min-w-0">
+              <Calendar className="w-4 h-4 text-[#EA580C] dark:text-[#F97316] shrink-0" />
+              <span className="truncate">{formatMonthTitle(selectedMonth)}</span>
+            </div>
             <button
               onClick={() => changeMonth(1)}
-              className="retro-btn-secondary p-2 min-h-[38px] min-w-[38px]"
+              className="retro-btn-secondary p-2 min-h-[38px] min-w-[38px] shrink-0"
               title="Next Month"
               aria-label="Next Month"
             >
               <ChevronRight className="w-5 h-5" />
             </button>
           </div>
+          {selectedMonth !== currentMonth && (
+            <div className="flex justify-center">
+              <button
+                type="button"
+                onClick={() => { setVisibleCount(60); setSelectedMonth(currentMonth); }}
+                className="retro-btn-secondary px-3 py-1 text-[11px] font-mono-retro font-bold"
+              >
+                Back to {formatMonthTitle(currentMonth)}
+              </button>
+            </div>
+          )}
         </section>
         <section aria-label="Your balances" className="space-y-3">
           <div className="flex items-center justify-between gap-2"><h2 className="text-xs font-bold uppercase tracking-wider opacity-70">YOUR MONEY</h2><div className="flex items-center gap-2"><button type="button" className="retro-btn-secondary px-3 text-xs flex items-center gap-1" onClick={() => { setEditingTransfer(null); setIsTransferModalOpen(true); }}><ArrowLeftRight className="w-3.5 h-3.5" /> TRANSFER</button><button className="retro-btn px-3 text-xs" onClick={() => { setIncomeMode(true); setEditingExpense(null); setDuplicatingExpense(null); setIsExpenseModalOpen(true); }}>+ ADD MONEY</button></div></div>
@@ -373,8 +375,8 @@ export default function DashboardPage() {
             </span>
           </h2>
 
-          <div className="flex items-center gap-2">
-            <div role="group" aria-label="Daily entry view" className="flex">
+          <div className="flex items-center gap-3">
+            <div role="group" aria-label="Daily entry view" className="flex gap-1.5">
               <button aria-label="List view" aria-pressed={entryView === "list"} onClick={() => changeEntryView("list")} className={`retro-btn-secondary p-2 ${entryView === "list" ? "bg-[#FEF08A] dark:bg-[#854D0E]" : ""}`}><List className="w-4 h-4" /></button>
               <button aria-label="Grid view" aria-pressed={entryView === "grid"} onClick={() => changeEntryView("grid")} className={`retro-btn-secondary p-2 ${entryView === "grid" ? "bg-[#FEF08A] dark:bg-[#854D0E]" : ""}`}><LayoutGrid className="w-4 h-4" /></button>
             </div>
@@ -412,7 +414,7 @@ export default function DashboardPage() {
                 </button>
               )}
             </div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-[1fr_1fr_1.35fr] gap-2">
               <select
                 aria-label="Filter by type"
                 value={typeFilter}
