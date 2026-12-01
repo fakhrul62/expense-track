@@ -2,7 +2,7 @@
 
 import React, { useRef, useState } from "react";
 import { ArrowLeftRight, X } from "lucide-react";
-import { saveTransfer, localDate, errorMessage } from "@/lib/local-store";
+import { getBalance, saveTransfer, localDate, errorMessage } from "@/lib/local-store";
 import { MFS_PROVIDERS, transferDetails, transferNoteCapacity, walletLabel, type MfsProvider, type PaymentSource } from "@/lib/wallet";
 import { useModal } from "@/lib/use-modal";
 import type { ExpenseItem } from "@/components/ExpenseModal";
@@ -60,6 +60,12 @@ function TransferForm({ isOpen, onClose, onSuccess, editingTransfer }: TransferM
     setBusy(true);
     setError("");
     try {
+      const bal = await getBalance();
+      let availCents = Math.round(bal[from] * 100);
+      if (editingTransfer && existing?.from === from) availCents += Math.round(editingTransfer.amount * 100);
+      if (Math.round(Number(amount) * 100) > availCents) {
+        throw new Error(`Insufficient ${fromLabel} balance (৳${(availCents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} available).`);
+      }
       await saveTransfer({ amount: Number(amount), from, to, date, note, ...(from === "mfs" ? { fromMfs } : {}), ...(to === "mfs" ? { toMfs } : {}) }, editingTransfer?._id);
       onSuccess();
       onClose();
