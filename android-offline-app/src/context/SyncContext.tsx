@@ -4,7 +4,7 @@ import { Capacitor } from "@capacitor/core";
 import { useAuth } from "@/context/AuthContext";
 import { readSession } from "@/lib/account-client";
 import { applyCloudSync, currentStoreAccount, pendingSync, errorMessage } from "@/lib/local-store";
-import type { SyncResponse } from "@/lib/sync-types";
+import { SYNC_SCHEMA_VERSION, selectSyncBatch, type SyncResponse } from "@/lib/sync-types";
 
 interface SyncState { status: "syncing" | "synced" | "offline" | "error"; pending: number; message: string; lastSynced: string; syncNow: () => void }
 const SyncContext = createContext<SyncState | null>(null);
@@ -34,8 +34,10 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
         if (!session || session.user.id !== accountId || !isCurrent()) return;
         setState(previous => ({ ...previous, status: "syncing", pending: changes.length, message: "" }));
         const warnings = new Set<string>();
-        for (let batch = 0; batch < 20; batch++) {
-          const mutations = changes.slice(0, 100);
+        let maxBatchBytes = 200_000;
+        let maxBatchCount = 100;
+        for (let batch = 0; batch < 40; batch++) {
+          const mutations = selectSyncBatch(changes, maxBatchBytes, maxBatchCount);
           // AbortSignal.any is unavailable in some supported Android WebViews.
           const requestAbort = new AbortController();
           const cancelRequest = () => requestAbort.abort();
@@ -47,8 +49,13 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
             const response = await fetch(`${Capacitor.isNativePlatform() ? "https://expense-track-lovat.vercel.app" : ""}/api/sync/`, {
             method: "POST", credentials: Capacitor.isNativePlatform() ? "omit" : "include",
             headers: { "Content-Type": "application/json", ...(session.token ? { Authorization: `Bearer ${session.token}` } : {}) },
-            body: JSON.stringify({ mutations }), signal: requestAbort.signal,
+            body: JSON.stringify({ schemaVersion: SYNC_SCHEMA_VERSION, mutations }), signal: requestAbort.signal,
             });
+            if (response.status === 413 && mutations.length > 1) {
+              maxBatchCount = Math.max(1, Math.floor(mutations.length / 2));
+              maxBatchBytes = Math.max(16_000, Math.floor(maxBatchBytes / 2));
+              continue;
+            }
             result = await response.json() as SyncResponse & { error?: string };
             if (!response.ok) throw new Error(result.error ?? "Could not sync. Your entries remain saved here.");
           } finally {

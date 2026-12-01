@@ -1,6 +1,6 @@
 {
   "name": "expense-track",
-  "version": "1.11.4",
+  "version": "1.12.0-beta.1",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -13,7 +13,7 @@
     "android:sync": "npm run build && cap sync android",
     "android:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-android.ps1",
     "check:accounts": "node --env-file=server/.env scripts/check-accounts.mjs",
-    "test": "node scripts/check-wallet-math.mjs && node scripts/check-report-math.mjs && node scripts/check-qc-regressions.mjs && node scripts/check-google-verifier.mjs && node scripts/check-update-policy.mjs",
+    "test": "node scripts/check-wallet-math.mjs && node scripts/check-report-math.mjs && node scripts/check-budget-math.mjs && node scripts/check-savings-math.mjs && node scripts/check-sync-contract.mjs && node scripts/check-qc-regressions.mjs && node scripts/check-google-verifier.mjs && node scripts/check-update-policy.mjs",
     "test:sync": "node --env-file=.env.local scripts/check-qc-sync.mjs"
   },
   "dependencies": {

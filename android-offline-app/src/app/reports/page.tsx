@@ -5,15 +5,17 @@ import Navbar from "@/components/Navbar";
 import BottomNav from "@/components/BottomNav";
 import ExpenseModal, { type CategoryType, type ExpenseItem } from "@/components/ExpenseModal";
 import { getTransactions, getCategories, localDate, errorMessage } from "@/lib/local-store";
-import { makeReport, periodRange, type ReportPeriod, type ReportRange } from "@/lib/reports";
+import { makeReport, periodRange, type ReportPeriod, type ReportRange, type ReportSourceFilter } from "@/lib/reports";
 import { exportReport, printReport } from "@/lib/report-export";
 import { useAuth } from "@/context/AuthContext";
 
 const money = (n: number) => `৳ ${n.toLocaleString("en-US", {minimumFractionDigits:2,maximumFractionDigits:2})}`;
 const periods = [['daily','Daily'],['weekly','Weekly'],['monthly','Monthly'],['custom','Custom']] as const;
+const sources = [['all','All Wallets'],['cash','Cash'],['bank','Bank / Card'],['mfs','MFS']] as const;
 export default function ReportsPage() {
   const { user } = useAuth();
   const [period,setPeriod] = useState<ReportPeriod>("monthly");
+  const [sourceFilter,setSourceFilter] = useState<ReportSourceFilter>("all");
   const [anchor,setAnchor] = useState(localDate);
   const [custom,setCustom] = useState<ReportRange>(()=>({start:localDate().slice(0,7)+"-01",end:localDate()}));
   const [entries,setEntries] = useState<ExpenseItem[]>([]), [categories,setCategories] = useState<CategoryType[]>([]);
@@ -33,13 +35,14 @@ export default function ReportsPage() {
     const events=['exptrack:local-change','exptrack:cloud-change','exptrack:resume'];events.forEach(e=>window.addEventListener(e,update));document.addEventListener('visibilitychange',update);
     return()=>{invalidate();events.forEach(e=>window.removeEventListener(e,update));document.removeEventListener('visibilitychange',update);};
   },[user,refresh,invalidate]);
-  const selection = useMemo(()=>{try {return {report:makeReport(entries,periodRange(period,anchor,custom),localDate()),error:""};} catch(e){return {report:null,error:errorMessage(e)};}},[entries,period,anchor,custom]);
+  const selection = useMemo(()=>{try {return {report:makeReport(entries,periodRange(period,anchor,custom),localDate(),sourceFilter),error:""};} catch(e){return {report:null,error:errorMessage(e)};}},[entries,period,anchor,custom,sourceFilter]);
   const report=selection.report;
   async function output(print:boolean){if(!report||busy)return;setBusy(true);setStatus("");setError("");try{const result=await(print?printReport(report):exportReport(report));setStatus(result);}catch(e){setError(errorMessage(e));}finally{setBusy(false);}}
   return <div className="min-h-screen pb-32 md:pb-12"><Navbar onOpenAddExpense={()=>setOpen(true)}/><main className="report-page max-w-2xl mx-auto px-4 py-5 space-y-5">
     <div><p className="eyebrow">YOUR MONEY, EXPLAINED</p><h1 className="text-2xl font-bold flex items-center gap-2 mt-1"><BarChart3 size={24}/> Reports</h1><p className="text-xs opacity-80 mt-2">Choose a period. See what came in and where it went.</p></div>
     <section className="retro-box p-4 space-y-4 report-controls" aria-label="Report filters">
       <div role="group" aria-label="Report period" className="grid grid-cols-4 gap-2">{periods.map(([id,label])=><button key={id} type="button" aria-pressed={period===id} onClick={()=>{setPeriod(id);setStatus("");}} className={`${period===id?'retro-btn':'retro-btn-secondary'} text-xs px-1`}>{label}</button>)}</div>
+      <div role="group" aria-label="Filter report by wallet" className="grid grid-cols-2 sm:grid-cols-4 gap-2">{sources.map(([id,label])=><button key={id} type="button" aria-pressed={sourceFilter===id} onClick={()=>{setSourceFilter(id);setStatus("");}} className={`${sourceFilter===id?'retro-btn':'retro-btn-secondary'} text-xs px-1`}>{label}</button>)}</div>
       {period==='custom'?<div className="grid grid-cols-2 gap-3"><label className="text-xs min-w-0">From<input aria-label="Report start date" type="date" className="retro-input mt-2" value={custom.start} onChange={e=>setCustom({...custom,start:e.target.value})}/></label><label className="text-xs min-w-0">To<input aria-label="Report end date" type="date" className="retro-input mt-2" value={custom.end} onChange={e=>setCustom({...custom,end:e.target.value})}/></label></div>:<label className="block text-xs">{period==='weekly'?'Week containing (Monday–Sunday)':period==='monthly'?'Month':'Date'}<input aria-label="Report date" type={period==='monthly'?'month':'date'} value={period==='monthly'?anchor.slice(0,7):anchor} onChange={e=>setAnchor(period==='monthly'?e.target.value+'-01':e.target.value)} className="retro-input mt-2"/></label>}
     </section>
     {(error||selection.error)&&<p role="alert" className="retro-box p-3 text-sm">{error||selection.error}</p>}
@@ -48,6 +51,7 @@ export default function ReportsPage() {
       <div className="flex justify-between gap-2 text-xs opacity-80"><span data-testid="report-range">{report.start} — {report.end}</span><span>{report.count} entries</span></div>
       <section className="grid grid-cols-2 gap-3" aria-label="Income versus expense"><div className="retro-box report-income-card p-4 min-w-0"><ArrowDownLeft size={20} className="mb-3"/><p className="text-xs font-bold opacity-80">INCOME</p><p data-testid="report-income" className="font-bold text-xl sm:text-2xl tabular-nums break-all mt-2">{money(report.income)}</p></div><div className="retro-box report-expense-card p-4 min-w-0"><ArrowUpRight size={20} className="mb-3"/><p className="text-xs font-bold opacity-80">EXPENSES</p><p data-testid="report-expense" className="font-bold text-xl sm:text-2xl tabular-nums break-all mt-2">{money(report.expense)}</p></div></section>
       <section className="retro-box p-4 flex justify-between items-center gap-3"><div><p className="text-xs opacity-80 font-bold">NET CASH FLOW</p><p className="text-[11px] opacity-80 mt-1">Income minus expenses</p></div><p data-testid="report-net" className="text-xl font-bold tabular-nums break-all text-right">{money(report.net)}</p></section>
+      <section className="grid grid-cols-2 gap-3" aria-label="Opening and closing balances"><div className="retro-box p-4 min-w-0"><p className="text-xs font-bold opacity-80">OPENING BALANCE</p><p className="text-[11px] opacity-70 mt-0.5">Before {report.start}</p><p data-testid="report-opening" className="font-bold text-lg sm:text-xl tabular-nums break-all mt-2">{money(report.opening)}</p></div><div className="retro-box p-4 min-w-0"><p className="text-xs font-bold opacity-80">CLOSING BALANCE</p><p className="text-[11px] opacity-70 mt-0.5">As of {report.end}</p><p data-testid="report-closing" className="font-bold text-lg sm:text-xl tabular-nums break-all mt-2">{money(report.closing)}</p></div></section>
       <TrendChart report={report}/>
       <section className="retro-box p-4 space-y-5"><h2 className="text-base font-bold">Category breakdown</h2>{!report.count?<p className="text-sm opacity-80 py-4">No entries in this period. Try another date range.</p>:[true,false].map(incoming=>{
         const groups=report.categories.filter(c=>c.income===incoming),total=incoming?report.income:report.expense;
