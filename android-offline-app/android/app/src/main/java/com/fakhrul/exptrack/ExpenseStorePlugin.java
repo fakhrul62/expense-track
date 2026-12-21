@@ -196,7 +196,7 @@ public class ExpenseStorePlugin extends Plugin {
                             if (id.equals(entryId)) {
                                 if (!"10000000-0000-4000-8000-000000000002".equals(category) && (details == null || !"loan".equals(details.optString("kind")))) throw new IllegalArgumentException("This entry is not a loan.");
                                 found = true; ids.add(entryId);
-                            } else if (details != null && "payment".equals(details.optString("kind")) && id.equals(details.optString("loanId"))) ids.add(entryId);
+                            } else if (details != null && ("payment".equals(details.optString("kind")) || "addition".equals(details.optString("kind"))) && id.equals(details.optString("loanId"))) ids.add(entryId);
                         }
                     }
                     if (!found) throw new IllegalArgumentException("This loan no longer exists. Refresh and try again.");

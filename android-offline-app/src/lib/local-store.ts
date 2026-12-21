@@ -298,6 +298,31 @@ export async function addLoan(input: { amount: number; lender: string; note: str
   const source = input.source ?? "cash";
   await saveLedgerEntry({ amount: input.amount, categoryId, date: input.date, note: encodeLoan({ kind: "loan", lender, note: input.note.trim(), received: input.received, direction, source, ...(source === "mfs" && input.mfsProvider ? { mfsProvider: input.mfsProvider } : {}) }) });
 }
+export async function updateLoan(id: string, input: { amount: number; lender: string; note: string; date: string; received: boolean; direction?: LoanDirection; source?: PaymentSource; mfsProvider?: MfsProvider }) {
+  const lender = input.lender.trim();
+  if (!lender || lender.length > 80) throw new Error("Enter a lender name within 80 characters.");
+  if (input.note.length > 150) throw new Error("Keep the note within 150 characters.");
+  if (input.date > localDate()) throw new Error("Choose today or an earlier borrowing date.");
+  const existing = (await getTransactions(undefined, true)).find(e => e._id === id);
+  if (!existing || loanDetails(existing)?.kind !== "loan") throw new Error("This loan no longer exists. Refresh and try again.");
+  const direction = input.direction ?? loanDirection(loanDetails(existing)!);
+  if (direction !== "borrowed" && direction !== "lent") throw new Error("Choose I Owe or Owed to Me.");
+  validateExpenseInput({ ...input, categoryId: LOAN_CATEGORY });
+  const categoryId = direction === "lent" ? await ensureLoanCategory(LENT_CATEGORY, "Money lent") : LOAN_CATEGORY;
+  const source = input.source ?? "cash";
+  await saveLedgerEntry({ amount: input.amount, categoryId, date: input.date, note: encodeLoan({ kind: "loan", lender, note: input.note.trim(), received: input.received, direction, source, ...(source === "mfs" && input.mfsProvider ? { mfsProvider: input.mfsProvider } : {}) }) }, id);
+}
+export async function addToLoan(id: string, input: { amount: number; date: string; note: string; received: boolean; source?: PaymentSource; mfsProvider?: MfsProvider }) {
+  const loan = loanSummaries(await getTransactions(undefined, true), localDate()).find(e => e._id === id);
+  if (!loan) throw new Error("This loan no longer exists. Refresh and try again.");
+  if (input.note.length > 150) throw new Error("Keep the note within 150 characters.");
+  if (input.date < loan.date || input.date > localDate()) throw new Error("Choose a date between the original loan and today.");
+  validateExpenseInput({ ...input, categoryId: LOAN_CATEGORY });
+  const direction = loanDirection(loan.details);
+  const categoryId = direction === "lent" ? await ensureLoanCategory(LENT_CATEGORY, "Money lent") : LOAN_CATEGORY;
+  const source = input.source ?? "cash";
+  await saveLedgerEntry({ amount: input.amount, categoryId, date: input.date, note: encodeLoan({ kind: "addition", lender: loan.details.lender.slice(0, 80), loanId: id, note: input.note.trim(), received: input.received, direction, source, ...(source === "mfs" && input.mfsProvider ? { mfsProvider: input.mfsProvider } : {}) }) });
+}
 export async function repayLoan(id: string, amount: number, date: string, note: string, source: PaymentSource = "cash", mfsProvider?: MfsProvider) {
   const save = async () => {
     const loan = loanSummaries(await getTransactions(undefined, true), localDate()).find(e => e._id === id);
@@ -336,6 +361,33 @@ export async function addSaving(input: { title: string; amount: number; target?:
       ...(source === "mfs" && input.mfsProvider ? { mfsProvider: input.mfsProvider } : {}),
     }),
   });
+}
+export async function updateSaving(id: string, input: { title: string; amount: number; target?: number; installment?: number; frequency?: SavingFrequency; date: string; note: string; funded: boolean; source?: PaymentSource; mfsProvider?: MfsProvider }) {
+  const title = input.title.trim();
+  if (!title || title.length > 80) throw new Error("Enter a savings name within 80 characters.");
+  if (input.note.length > 150) throw new Error("Keep the note within 150 characters.");
+  if (input.funded && input.date > localDate()) throw new Error("Choose today or an earlier date for funded savings.");
+  const existing = (await getTransactions(undefined, true)).find(e => e._id === id);
+  if (!existing || savingDetails(existing)?.kind !== "plan") throw new Error("This savings plan no longer exists. Refresh and try again.");
+  validateExpenseInput({ ...input, categoryId: SAVING_CATEGORY });
+  const categoryId = await ensureLoanCategory(SAVING_CATEGORY, "Savings deposit", "🐷");
+  const source = input.source ?? "cash";
+  await saveLedgerEntry({
+    amount: input.amount,
+    categoryId,
+    date: input.date,
+    note: encodeSaving({
+      kind: "plan",
+      title,
+      note: input.note.trim(),
+      funded: input.funded,
+      ...(input.target && input.target > 0 ? { target: Math.round(input.target * 100) / 100 } : {}),
+      ...(input.installment && input.installment > 0 ? { installment: Math.round(input.installment * 100) / 100 } : {}),
+      frequency: input.frequency ?? "monthly",
+      source,
+      ...(source === "mfs" && input.mfsProvider ? { mfsProvider: input.mfsProvider } : {}),
+    }),
+  }, id);
 }
 export async function depositSaving(id: string, amount: number, date: string, note: string, source: PaymentSource = "cash", mfsProvider?: MfsProvider) {
   const plan = savingSummaries(await getTransactions(undefined, true), localDate()).find(s => s._id === id);
@@ -399,7 +451,7 @@ export async function deleteLoan(id: string) {
     if (!loan || loanDetails(loan)?.kind !== "loan") throw new Error("This loan no longer exists. Refresh and try again.");
     for (const record of records) {
       const details = loanDetails(record);
-      if (record._id === id || (details?.kind === "payment" && details.loanId === id)) {
+      if (record._id === id || ((details?.kind === "payment" || details?.kind === "addition") && details.loanId === id)) {
         await tx.objectStore("expenses").delete(record._id);
         await tx.objectStore("outbox").put(changeRecord("expenses", record._id));
       }
@@ -433,6 +485,11 @@ export async function updateCategory(id: string, name: string, icon: string) {
 export async function deleteLoanPayment(id: string) {
   const entry = (await getTransactions(undefined, true)).find(e => e._id === id);
   if (!entry || loanDetails(entry)?.kind !== "payment") throw new Error("This repayment no longer exists. Refresh and try again.");
+  return remove("expenses", id);
+}
+export async function deleteLoanAddition(id: string) {
+  const entry = (await getTransactions(undefined, true)).find(e => e._id === id);
+  if (!entry || loanDetails(entry)?.kind !== "addition") throw new Error("This loan addition no longer exists. Refresh and try again.");
   return remove("expenses", id);
 }
 export const deleteExpense = async (id: string) => {

@@ -181,9 +181,9 @@ function ExpenseForm({ income = false, isOpen, onClose, onSuccess, categories, e
           {rows.map((row, index) => <fieldset key={row.key} data-expense-key={row.key} aria-label={`Expense ${index + 1}`} disabled={loading} className={`space-y-4 min-w-0 ${batch ? "expense-stack-card border border-current/25 p-3" : ""}`}>
             {batch && <div className="flex items-center justify-between gap-2"><h3 className="font-mono-retro font-bold text-xs">EXPENSE {index + 1}</h3><button type="button" aria-label={`Remove expense ${index + 1}`} onClick={() => remove(row.key)} className="retro-btn-secondary p-2"><Trash2 size={14} /></button></div>}
             <PaymentSourcePicker value={row.source} mfsProvider={row.mfsProvider} onMfsChange={mfsProvider => update(row.key, {mfsProvider})} income={income} onChange={source => update(row.key, {source})} />
-            <div className="grid grid-cols-2 gap-3">
-              <label className="block min-w-0 font-mono-retro text-xs font-bold">AMOUNT (৳)<input type="number" inputMode="decimal" aria-label="Amount" required min="0.01" max="999999999.99" step="0.01" placeholder="0.00" value={row.amount} onChange={e => update(row.key, {amount:e.target.value})} autoFocus={row.key === activeKey} className="retro-input w-full min-w-0 mt-2 font-mono-retro text-lg font-bold" /></label>
-              <label className="block min-w-0 font-mono-retro text-xs font-bold">DATE<input type="date" aria-label="Date" required value={row.date} onChange={e => update(row.key, {date:e.target.value})} className="retro-input w-full min-w-0 mt-2 text-xs" /></label>
+            <div className="grid grid-cols-2 gap-3 items-end">
+              <label className="block min-w-0 font-mono-retro text-xs font-bold">AMOUNT (৳)<input type="number" inputMode="decimal" aria-label="Amount" required min="0.01" max="999999999.99" step="0.01" placeholder="0.00" value={row.amount} onChange={e => update(row.key, {amount:e.target.value})} autoFocus={row.key === activeKey} className="retro-input w-full min-w-0 mt-2 !h-[52px] box-border font-mono-retro text-lg font-bold" /></label>
+              <label className="block min-w-0 font-mono-retro text-xs font-bold">DATE<input type="date" aria-label="Date" required value={row.date} onChange={e => update(row.key, {date:e.target.value})} className="retro-input w-full min-w-0 mt-2 !h-[52px] box-border text-xs" /></label>
             </div>
             <div>
               <p className="font-mono-retro text-xs font-bold mb-2">CATEGORY</p>
