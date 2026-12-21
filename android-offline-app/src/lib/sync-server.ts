@@ -159,7 +159,7 @@ export async function syncHandler(req: NextRequest) {
         for (const item of all.filter(item => item.store === "expenses" && !item.deleted)) {
           const expense = item.record as CloudExpense;
           const details = loanDetails(expense);
-          if (details?.kind !== "payment") continue;
+          if (details?.kind !== "payment" && !(details?.kind === "addition" && details.received !== false)) continue;
           const principal = liveLoans.get(details.loanId!);
           if (principal && loanDirection(loanDetails(principal)!) === loanDirection(details)) continue;
           if (!changes.length) await states.updateOne({ userId }, { $inc: { revision: 1 } }, options);

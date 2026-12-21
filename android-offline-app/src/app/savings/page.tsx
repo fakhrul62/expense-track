@@ -1,13 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { PiggyBank, Plus, X, Check, ChevronDown, Trash2, Search, CalendarClock } from "lucide-react";
+import { PiggyBank, Plus, X, Check, ChevronDown, Trash2, CalendarClock, Pencil } from "lucide-react";
 import DeleteConfirmModal from "@/components/DeleteConfirmModal";
 import Navbar from "@/components/Navbar";
 import BottomNav from "@/components/BottomNav";
 import ExpenseModal, { type CategoryType, type ExpenseItem } from "@/components/ExpenseModal";
 import PaymentSourcePicker from "@/components/PaymentSourcePicker";
-import { addSaving, depositSaving, deleteSaving, deleteSavingDeposit, getBalance, getTransactions, getCategories, localDate, errorMessage } from "@/lib/local-store";
+import { addSaving, updateSaving, depositSaving, deleteSaving, deleteSavingDeposit, getBalance, getTransactions, getCategories, localDate, errorMessage } from "@/lib/local-store";
 import { savingDetails, savingSummaries, type SavingFrequency, type SavingSummary } from "@/lib/savings-ledger";
 import { paymentSource, walletLabel, type MfsProvider, type PaymentSource } from "@/lib/wallet";
 import { useAuth } from "@/context/AuthContext";
@@ -21,8 +21,7 @@ export default function SavingsPage() {
   const [savings, setSavings] = useState<SavingSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [form, setForm] = useState<"add" | SavingSummary | null>(null);
+  const [form, setForm] = useState<"add" | { mode: "deposit" | "edit"; plan: SavingSummary } | null>(null);
   const [deleting, setDeleting] = useState<SavingSummary | null>(null);
   const [deletingDeposit, setDeletingDeposit] = useState<{ plan: SavingSummary; deposit: ExpenseItem } | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -89,8 +88,7 @@ export default function SavingsPage() {
     .filter((s) => s.nextDueDate && s.installment > 0)
     .sort((a, b) => (a.nextDueDate ?? "").localeCompare(b.nextDueDate ?? ""))[0];
 
-  const q = searchQuery.trim().toLowerCase();
-  const shown = savings.filter((s) => !q || s.details.title.toLowerCase().includes(q) || s.details.note.toLowerCase().includes(q));
+  const shown = savings;
 
   return (
     <div className="min-h-screen pb-32 md:pb-12">
@@ -132,34 +130,13 @@ export default function SavingsPage() {
 
         {error && <p role="alert" className="retro-box p-3 text-sm">{error}<button onClick={refresh} className="retro-btn-secondary px-3 ml-2">Retry</button></p>}
 
-        {savings.length > 0 && (
-          <div className="retro-box p-3">
-            <div className="relative flex items-center">
-              <Search className="w-4 h-4 absolute left-3 opacity-60 pointer-events-none" />
-              <input
-                type="search"
-                aria-label="Search savings"
-                placeholder="Search savings or note..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="retro-input w-full !pl-9 !pr-8 py-1.5 text-xs"
-              />
-              {searchQuery && (
-                <button type="button" aria-label="Clear savings search" onClick={() => setSearchQuery("")} className="absolute right-2 p-1 opacity-70 hover:opacity-100">
-                  <X size={14} />
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-
         {loading ? (
           <p className="retro-box p-6 font-mono-retro text-sm">Loading savings…</p>
         ) : !shown.length ? (
           <div className="retro-box p-8 text-center space-y-3">
             <PiggyBank className="mx-auto opacity-50" size={36} />
-            <h2 className="font-mono-retro font-bold">{q ? "No matching savings" : "No savings logged yet"}</h2>
-            <p className="text-sm opacity-70">{q ? "Try clearing your search." : "Log a deposit, DPS, or savings goal to track your progress and installments."}</p>
+            <h2 className="font-mono-retro font-bold">No savings logged yet</h2>
+            <p className="text-sm opacity-70">Log a deposit, DPS, or savings goal to track your progress and installments.</p>
           </div>
         ) : (
           <div className="space-y-4">
@@ -175,14 +152,24 @@ export default function SavingsPage() {
                   </span>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => setDeleting(plan)}
-                  aria-label={`Delete savings ${plan.details.title}`}
-                  className="retro-btn-danger px-2 text-[10px] font-mono-retro gap-1"
-                >
-                  <Trash2 size={13} /> DELETE PLAN
-                </button>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => setForm({ mode: "edit", plan })}
+                    aria-label={`Edit savings ${plan.details.title}`}
+                    className="retro-btn-secondary px-2 text-[10px] font-mono-retro gap-1"
+                  >
+                    <Pencil size={13} /> EDIT
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDeleting(plan)}
+                    aria-label={`Delete savings ${plan.details.title}`}
+                    className="retro-btn-danger px-2 text-[10px] font-mono-retro gap-1"
+                  >
+                    <Trash2 size={13} /> DELETE PLAN
+                  </button>
+                </div>
 
                 {plan.details.note && <p className="text-sm opacity-75 break-words">{plan.details.note}</p>}
                 {plan.details.funded === false && <p className="text-xs opacity-60">Existing savings · wallet balance unchanged</p>}
@@ -214,7 +201,7 @@ export default function SavingsPage() {
                   </p>
                 )}
 
-                <button className="retro-btn-secondary w-full text-xs font-mono-retro" onClick={() => setForm(plan)}>
+                <button className="retro-btn-secondary w-full text-xs font-mono-retro" onClick={() => setForm({ mode: "deposit", plan })}>
                   LOG INSTALLMENT / DEPOSIT
                 </button>
 
@@ -276,7 +263,8 @@ export default function SavingsPage() {
       />
       {form && (
         <SavingForm
-          plan={form === "add" ? undefined : form}
+          mode={form === "add" ? "add" : form.mode}
+          plan={form === "add" ? undefined : form.plan}
           onClose={() => setForm(null)}
           onSuccess={refresh}
         />
@@ -285,17 +273,19 @@ export default function SavingsPage() {
   );
 }
 
-function SavingForm({ plan, onClose, onSuccess }: { plan?: SavingSummary; onClose: () => void; onSuccess: () => Promise<void> }) {
-  const [title, setTitle] = useState("");
-  const [amount, setAmount] = useState(() => (plan?.installment ? plan.installment.toString() : ""));
-  const [target, setTarget] = useState("");
-  const [installment, setInstallment] = useState("");
-  const [frequency, setFrequency] = useState<SavingFrequency>("monthly");
-  const [funded, setFunded] = useState(true);
+function SavingForm({ mode, plan, onClose, onSuccess }: { mode: "add" | "deposit" | "edit"; plan?: SavingSummary; onClose: () => void; onSuccess: () => Promise<void> }) {
+  const isDeposit = mode === "deposit" && !!plan;
+  const isEdit = mode === "edit" && !!plan;
+  const [title, setTitle] = useState(() => isEdit ? plan.details.title : "");
+  const [amount, setAmount] = useState(() => isEdit ? String(plan.amount) : isDeposit && plan?.installment ? plan.installment.toString() : "");
+  const [target, setTarget] = useState(() => isEdit && plan.target > 0 ? String(plan.target) : "");
+  const [installment, setInstallment] = useState(() => isEdit && plan.installment > 0 ? String(plan.installment) : "");
+  const [frequency, setFrequency] = useState<SavingFrequency>(() => isEdit ? plan.frequency : "monthly");
+  const [funded, setFunded] = useState(() => isEdit ? plan.details.funded !== false : true);
   const [source, setSource] = useState<PaymentSource>(() => plan ? paymentSource(plan) : "bank");
   const [mfsProvider, setMfsProvider] = useState<MfsProvider>(() => plan?.details.mfsProvider ?? "bKash");
-  const [note, setNote] = useState("");
-  const [date, setDate] = useState(localDate());
+  const [note, setNote] = useState(() => isEdit ? plan.details.note : "");
+  const [date, setDate] = useState(() => isEdit ? plan.date : localDate());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const submitting = useRef(false);
@@ -308,15 +298,28 @@ function SavingForm({ plan, onClose, onSuccess }: { plan?: SavingSummary; onClos
     setBusy(true);
     setError("");
     try {
-      if (plan || funded) {
+      if (isDeposit || (!isEdit && funded)) {
         const bal = await getBalance();
         const availCents = Math.round(bal[source] * 100);
         if (Math.round(Number(amount) * 100) > availCents) {
           throw new Error(`Insufficient ${walletLabel(source)} balance (৳${(availCents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} available).`);
         }
       }
-      if (plan) {
+      if (isDeposit) {
         await depositSaving(plan._id, Number(amount), date, note, source, source === "mfs" ? mfsProvider : undefined);
+      } else if (isEdit) {
+        await updateSaving(plan._id, {
+          title,
+          amount: Number(amount),
+          target: target ? Number(target) : undefined,
+          installment: installment ? Number(installment) : undefined,
+          frequency,
+          date,
+          note,
+          funded,
+          source,
+          ...(source === "mfs" ? { mfsProvider } : {}),
+        });
       } else {
         await addSaving({
           title,
@@ -345,14 +348,14 @@ function SavingForm({ plan, onClose, onSuccess }: { plan?: SavingSummary; onClos
     <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center px-4 py-6">
       <section role="dialog" aria-modal="true" aria-labelledby="saving-form-title" className="retro-box-lg p-5 w-full max-w-md max-h-[90dvh] overflow-y-auto">
         <div className="flex items-center justify-between gap-2 mb-4">
-          <h2 id="saving-form-title" className="font-mono-retro font-bold">{plan ? "LOG DEPOSIT / INSTALLMENT" : "ADD SAVINGS"}</h2>
+          <h2 id="saving-form-title" className="font-mono-retro font-bold">{isDeposit ? "LOG DEPOSIT / INSTALLMENT" : isEdit ? "EDIT SAVINGS" : "ADD SAVINGS"}</h2>
           <button type="button" aria-label="Close savings form" disabled={busy} onClick={onClose} className="retro-btn-secondary p-2">
             <X size={18} />
           </button>
         </div>
 
         <form onSubmit={submit} className="space-y-4">
-          {plan ? (
+          {isDeposit ? (
             <p className="text-sm font-mono-retro font-bold break-words">{plan.details.title} · {money(plan.saved)} saved</p>
           ) : (
             <label className="block text-xs font-mono-retro">
@@ -361,7 +364,7 @@ function SavingForm({ plan, onClose, onSuccess }: { plan?: SavingSummary; onClos
             </label>
           )}
 
-          {!plan && (
+          {!isDeposit && (
             <label className="flex gap-2 items-start text-xs">
               <input type="checkbox" checked={!funded} onChange={(e) => setFunded(!e.target.checked)} disabled={busy} className="mt-0.5" />
               <span>
@@ -371,7 +374,7 @@ function SavingForm({ plan, onClose, onSuccess }: { plan?: SavingSummary; onClos
             </label>
           )}
 
-          {(plan || funded) && (
+          {(isDeposit || funded) && (
             <PaymentSourcePicker
               value={source}
               onChange={setSource}
@@ -384,11 +387,11 @@ function SavingForm({ plan, onClose, onSuccess }: { plan?: SavingSummary; onClos
           )}
 
           <label className="block text-xs font-mono-retro">
-            {plan ? "Deposit amount (৳)" : "Initial deposit / saved amount (৳)"}
-            <input autoFocus={!!plan} type="number" required min="0.01" max="999999999.99" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} disabled={busy} className="retro-input w-full mt-2" />
+            {isDeposit ? "Deposit amount (৳)" : "Initial deposit / saved amount (৳)"}
+            <input autoFocus={isDeposit} type="number" required min="0.01" max="999999999.99" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} disabled={busy} className="retro-input w-full mt-2" />
           </label>
 
-          {!plan && (
+          {!isDeposit && (
             <div className="grid grid-cols-2 gap-3">
               <label className="block text-xs font-mono-retro">
                 Goal target (optional)
@@ -401,7 +404,7 @@ function SavingForm({ plan, onClose, onSuccess }: { plan?: SavingSummary; onClos
             </div>
           )}
 
-          {!plan && (
+          {!isDeposit && (
             <div role="group" aria-label="Installment frequency" className="grid grid-cols-3 gap-2">
               {([["monthly", "Monthly"], ["weekly", "Weekly"], ["one-time", "One-time"]] as const).map(([val, label]) => (
                 <button key={val} type="button" disabled={busy} aria-pressed={frequency === val} onClick={() => setFrequency(val)} className={`${frequency === val ? "retro-btn" : "retro-btn-secondary"} py-2 text-xs font-mono-retro`}>
@@ -412,8 +415,8 @@ function SavingForm({ plan, onClose, onSuccess }: { plan?: SavingSummary; onClos
           )}
 
           <label className="block text-xs font-mono-retro">
-            {plan ? "Deposit date" : "Start date"}
-            <input type="date" required min={plan?.date} max={localDate()} value={date} disabled={busy} onChange={(e) => setDate(e.target.value)} className="retro-input w-full mt-2" />
+            {isDeposit ? "Deposit date" : "Start date"}
+            <input type="date" required min={isDeposit ? plan?.date : undefined} max={localDate()} value={date} disabled={busy} onChange={(e) => setDate(e.target.value)} className="retro-input w-full mt-2" />
           </label>
 
           <label className="block text-xs font-mono-retro">
@@ -425,7 +428,7 @@ function SavingForm({ plan, onClose, onSuccess }: { plan?: SavingSummary; onClos
 
           <button type="submit" disabled={busy} className="retro-btn w-full text-xs flex items-center justify-center gap-2">
             <Check size={16} />
-            {busy ? "SAVING…" : plan ? "SAVE DEPOSIT" : "SAVE SAVINGS"}
+            {busy ? "SAVING…" : isDeposit ? "SAVE DEPOSIT" : isEdit ? "SAVE CHANGES" : "SAVE SAVINGS"}
           </button>
         </form>
       </section>

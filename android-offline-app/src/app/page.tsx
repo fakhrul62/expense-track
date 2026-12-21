@@ -28,7 +28,7 @@ import {
   ChevronRight,
   List,
   LayoutGrid,
-  Search,
+  SlidersHorizontal,
   X,
 } from "lucide-react";
 
@@ -47,7 +47,7 @@ export default function DashboardPage() {
   const [todayStr, setTodayStr] = useState(() => localDate());
   const [dailyTotal, setDailyTotal] = useState(0);
   const [visibleCount, setVisibleCount] = useState(60);
-  const [searchQuery, setSearchQuery] = useState("");
+  const [showFilters, setShowFilters] = useState(false);
   const [typeFilter, setTypeFilter] = useState<"all" | "expense" | "income">("all");
   const [sourceFilter, setSourceFilter] = useState<"all" | "cash" | "bank" | "mfs">("all");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
@@ -124,10 +124,9 @@ export default function DashboardPage() {
   }, [fetchExpenses, todayStr]);
 
   const currentMonth = todayStr.slice(0, 7);
-  const hasActiveFilters = Boolean(searchQuery.trim()) || typeFilter !== "all" || sourceFilter !== "all" || categoryFilter !== "all";
+  const hasActiveFilters = typeFilter !== "all" || sourceFilter !== "all" || categoryFilter !== "all";
 
   const clearFilters = () => {
-    setSearchQuery("");
     setTypeFilter("all");
     setSourceFilter("all");
     setCategoryFilter("all");
@@ -148,7 +147,6 @@ export default function DashboardPage() {
   }, [categories, incomeCategories, expenses]);
 
   const filteredExpenses = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
     return expenses.filter((item) => {
       const incoming = isIncomeCategory(item.categoryId);
       const transfer = transferDetails(item.note);
@@ -157,14 +155,9 @@ export default function DashboardPage() {
       if (sourceFilter !== "all" && (transfer ? transfer.from !== sourceFilter && transfer.to !== sourceFilter : paymentSource(item) !== sourceFilter)) return false;
       const catId = typeof item.categoryId === "string" ? item.categoryId : item.categoryId._id;
       if (categoryFilter !== "all" && catId !== categoryFilter) return false;
-      if (q) {
-        const catName = typeof item.categoryId === "object" ? incomeLabel(item.categoryId.name).toLowerCase() : "";
-        const noteText = (transactionNote(item) ?? "").toLowerCase();
-        if (!catName.includes(q) && !noteText.includes(q)) return false;
-      }
       return true;
     });
-  }, [expenses, searchQuery, typeFilter, sourceFilter, categoryFilter]);
+  }, [expenses, typeFilter, sourceFilter, categoryFilter]);
 
   const monthlyTotal = useMemo(() => {
     return expenses.reduce((sum, e) => sum + (e.date > todayStr || isIncomeCategory(e.categoryId) || transferDetails(e.note) || savingDetails(e)?.funded === false ? 0 : Math.round(e.amount * 100)), 0) / 100;
@@ -375,11 +368,23 @@ export default function DashboardPage() {
             </span>
           </h2>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <div role="group" aria-label="Daily entry view" className="flex gap-1">
               <button aria-label="List view" aria-pressed={entryView === "list"} onClick={() => changeEntryView("list")} className={`retro-btn-secondary p-1.5 sm:p-2 min-h-[34px] min-w-[34px] sm:min-h-[36px] sm:min-w-[36px] ${entryView === "list" ? "bg-[#FEF08A] dark:bg-[#854D0E]" : ""}`}><List className="w-4 h-4" /></button>
               <button aria-label="Grid view" aria-pressed={entryView === "grid"} onClick={() => changeEntryView("grid")} className={`retro-btn-secondary p-1.5 sm:p-2 min-h-[34px] min-w-[34px] sm:min-h-[36px] sm:min-w-[36px] ${entryView === "grid" ? "bg-[#FEF08A] dark:bg-[#854D0E]" : ""}`}><LayoutGrid className="w-4 h-4" /></button>
             </div>
+            {expenses.length > 0 && (
+              <button
+                type="button"
+                aria-label="Toggle filters"
+                aria-expanded={showFilters}
+                onClick={() => setShowFilters((v) => !v)}
+                className={`retro-btn-secondary p-1.5 sm:p-2 min-h-[34px] min-w-[34px] sm:min-h-[36px] sm:min-w-[36px] relative ${showFilters || hasActiveFilters ? "bg-[#FEF08A] dark:bg-[#854D0E]" : ""}`}
+              >
+                <SlidersHorizontal className="w-4 h-4" />
+                {hasActiveFilters && <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[#EA580C]" />}
+              </button>
+            )}
             <button
               onClick={handleOpenAddExpense}
               className="retro-btn text-[11px] sm:text-xs px-2 sm:px-3 py-1.5 font-mono-retro rounded-none flex items-center gap-1 min-h-[34px] sm:min-h-[36px]"
@@ -390,30 +395,9 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        {/* Search & Filters */}
-        {expenses.length > 0 && (
-          <section aria-label="Filter transactions" className="retro-box p-3 space-y-2.5">
-            <div className="relative flex items-center">
-              <Search className="w-4 h-4 absolute left-3 opacity-60 pointer-events-none" />
-              <input
-                type="search"
-                aria-label="Search transactions"
-                placeholder="Search note or category..."
-                value={searchQuery}
-                onChange={(e) => { setSearchQuery(e.target.value); setVisibleCount(60); }}
-                className="retro-input w-full !pl-9 !pr-8 py-1.5 text-xs"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  aria-label="Clear search"
-                  onClick={() => { setSearchQuery(""); setVisibleCount(60); }}
-                  className="absolute right-2 p-1 opacity-70 hover:opacity-100"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
+        {/* Filters */}
+        {expenses.length > 0 && showFilters && (
+          <section aria-label="Filter transactions" className="retro-box p-3">
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               <select
                 aria-label="Filter by type"
@@ -482,7 +466,7 @@ export default function DashboardPage() {
                 NO MATCHING TRANSACTIONS
               </h3>
               <p className="font-mono-retro text-xs opacity-75 max-w-xs mx-auto">
-                Try clearing or adjusting your search and filters.
+                Try clearing or adjusting your filters.
               </p>
               <button
                 type="button"

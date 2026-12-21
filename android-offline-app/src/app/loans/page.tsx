@@ -1,12 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { HandCoins, Plus, X, Check, ChevronDown, Trash2, Search } from "lucide-react";
+import { HandCoins, Plus, X, Check, ChevronDown, Trash2, Pencil } from "lucide-react";
 import DeleteConfirmModal from "@/components/DeleteConfirmModal";
 import Navbar from "@/components/Navbar";
 import BottomNav from "@/components/BottomNav";
 import ExpenseModal, { type CategoryType, type ExpenseItem } from "@/components/ExpenseModal";
-import { addLoan, repayLoan, deleteLoan, deleteLoanPayment, getBalance, getTransactions, getCategories, localDate, errorMessage } from "@/lib/local-store";
+import { addLoan, updateLoan, addToLoan, repayLoan, deleteLoan, deleteLoanPayment, deleteLoanAddition, getBalance, getTransactions, getCategories, localDate, errorMessage } from "@/lib/local-store";
 import { loanDetails, loanSummaries, loanDirection, type LoanDirection, type LoanSummary } from "@/lib/loan-ledger";
 import { useAuth } from "@/context/AuthContext";
 import PaymentSourcePicker from "@/components/PaymentSourcePicker";
@@ -23,10 +23,9 @@ export default function LoansPage() {
   const [error, setError] = useState("");
   const [filter, setFilter] = useState("active");
   const [directionFilter, setDirectionFilter] = useState<"all" | LoanDirection>("all");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [form, setForm] = useState<"add" | LoanSummary | null>(null);
+  const [form, setForm] = useState<"add" | { mode: "edit" | "repay" | "addMore"; loan: LoanSummary } | null>(null);
   const [deleting, setDeleting] = useState<LoanSummary | null>(null);
-  const [deletingPayment, setDeletingPayment] = useState<{ loan: LoanSummary; payment: ExpenseItem } | null>(null);
+  const [deletingEntry, setDeletingEntry] = useState<{ kind: "payment" | "addition"; loan: LoanSummary; entry: ExpenseItem } | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const deleteInProgress = useRef(false);
   const [expenseOpen, setExpenseOpen] = useState(false);
@@ -59,21 +58,20 @@ export default function LoansPage() {
     catch (e) { setError(errorMessage(e)); }
     finally { deleteInProgress.current = false; setDeleteBusy(false); }
   };
-  const removePayment = async () => {
-    if (!deletingPayment || deleteInProgress.current) return;
+  const removeEntry = async () => {
+    if (!deletingEntry || deleteInProgress.current) return;
     deleteInProgress.current = true; setDeleteBusy(true);
-    try { await deleteLoanPayment(deletingPayment.payment._id); setDeletingPayment(null); await refresh(); }
+    try {
+      if (deletingEntry.kind === "addition") await deleteLoanAddition(deletingEntry.entry._id);
+      else await deleteLoanPayment(deletingEntry.entry._id);
+      setDeletingEntry(null); await refresh();
+    }
     catch (e) { setError(errorMessage(e)); }
     finally { deleteInProgress.current = false; setDeleteBusy(false); }
   };
   const matchesStatus = (loan: LoanSummary, view: string) => view === "all" || (view === "cleared" ? loan.remaining === 0 : loan.remaining > 0);
-  const q = searchQuery.trim().toLowerCase();
-  const baseFiltered = loans.filter(l => {
-    if (directionFilter !== "all" && loanDirection(l.details) !== directionFilter) return false;
-    if (q && !l.details.lender.toLowerCase().includes(q) && !l.details.note.toLowerCase().includes(q)) return false;
-    return true;
-  });
-  const hasFilters = directionFilter !== "all" || Boolean(q);
+  const baseFiltered = loans.filter(l => directionFilter === "all" || loanDirection(l.details) === directionFilter);
+  const hasFilters = directionFilter !== "all";
   const shown = baseFiltered.filter(l => matchesStatus(l, filter));
   const current = loans.filter(l => l.date <= localDate());
   const outstanding = (direction: LoanDirection) => current.filter(l => loanDirection(l.details) === direction).reduce((n,l) => n + Math.round(l.remaining * 100),0) / 100;
@@ -89,47 +87,53 @@ export default function LoansPage() {
         <p className="text-xs opacity-70">Record a payment to reduce a loan. Debt totals stay separate from your money.</p>
       </section>
       {error && <p role="alert" className="retro-box p-3 text-sm">{error}<button onClick={refresh} className="retro-btn-secondary px-3 ml-2">Retry</button></p>}
-      <div className="retro-box p-3 space-y-2.5">
-        <div className="relative flex items-center">
-          <Search className="w-4 h-4 absolute left-3 opacity-60 pointer-events-none" />
-          <input type="search" aria-label="Search loans" placeholder="Search person or note..." value={searchQuery} onChange={e => setSearchQuery(e.target.value)} className="retro-input w-full !pl-9 !pr-8 py-1.5 text-xs" />
-          {searchQuery && <button type="button" aria-label="Clear loan search" onClick={() => setSearchQuery("")} className="absolute right-2 p-1 opacity-70 hover:opacity-100"><X size={14} /></button>}
-        </div>
+      <div className="retro-box p-3">
         <div role="group" aria-label="Filter by direction" className="grid grid-cols-3 gap-2">{([["all", "All"], ["borrowed", "I Owe"], ["lent", "Owed to Me"]] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={directionFilter === value} onClick={() => setDirectionFilter(value)} className={`${directionFilter === value ? "retro-btn" : "retro-btn-secondary"} px-1 py-1.5 text-[10px] sm:text-xs font-mono-retro`}>{label}</button>)}</div>
       </div>
       <div role="group" aria-label="Filter loans" className="grid grid-cols-3 gap-2">{([['active','Active'],['cleared','Cleared'],['all','All']] as const).map(([value,label]) => <button key={value} aria-pressed={filter === value} onClick={() => setFilter(value)} className={`${filter === value ? "retro-btn" : "retro-btn-secondary"} px-1 py-2 text-[10px] sm:text-xs font-mono-retro flex-col gap-1 min-w-0`}><span>{label}</span><span className="opacity-75">({baseFiltered.filter(l => matchesStatus(l,value)).length})</span></button>)}</div>
-      {loading ? <p className="retro-box p-6 font-mono-retro text-sm">Loading loans…</p> : !shown.length ? hasFilters ? <div className="retro-box p-8 text-center space-y-3"><h2 className="font-mono-retro font-bold">No matching loans</h2><p className="text-sm opacity-70">Try clearing your search or direction filter.</p><button type="button" onClick={() => { setDirectionFilter("all"); setSearchQuery(""); }} className="retro-btn-secondary px-4 text-xs font-mono-retro">CLEAR FILTERS</button></div> : <div className="retro-box p-8 text-center space-y-3"><HandCoins className="mx-auto opacity-50" size={36} /><h2 className="font-mono-retro font-bold">{filter === "cleared" ? "No cleared loans yet" : filter === "active" && loans.some(l => loanDirection(l.details) === "borrowed") ? "All paid up!" : "No loans here yet"}</h2><p className="text-sm opacity-70">{filter === "active" && loans.some(l => loanDirection(l.details) === "borrowed") ? "Your repayment history is in Cleared." : "Add a loan to start keeping track."}</p></div> : <div className="space-y-4">{shown.map(loan => <article key={loan._id} data-loan-id={loan._id} className="retro-box p-4 space-y-3">
+      {loading ? <p className="retro-box p-6 font-mono-retro text-sm">Loading loans…</p> : !shown.length ? hasFilters ? <div className="retro-box p-8 text-center space-y-3"><h2 className="font-mono-retro font-bold">No matching loans</h2><p className="text-sm opacity-70">Try clearing your direction filter.</p><button type="button" onClick={() => setDirectionFilter("all")} className="retro-btn-secondary px-4 text-xs font-mono-retro">CLEAR FILTERS</button></div> : <div className="retro-box p-8 text-center space-y-3"><HandCoins className="mx-auto opacity-50" size={36} /><h2 className="font-mono-retro font-bold">{filter === "cleared" ? "No cleared loans yet" : filter === "active" && loans.some(l => loanDirection(l.details) === "borrowed") ? "All paid up!" : "No loans here yet"}</h2><p className="text-sm opacity-70">{filter === "active" && loans.some(l => loanDirection(l.details) === "borrowed") ? "Your repayment history is in Cleared." : "Add a loan to start keeping track."}</p></div> : <div className="space-y-4">{shown.map(loan => <article key={loan._id} data-loan-id={loan._id} className="retro-box p-4 space-y-3">
         <div className="flex justify-between gap-3"><div className="min-w-0"><h2 className="font-mono-retro font-bold break-words">{loan.details.lender}</h2><p className="font-mono-retro text-[10px] font-bold opacity-70 mt-1">{loanDirection(loan.details) === "lent" ? "LENT" : "BORROWED"}</p><p className="text-xs opacity-60 mt-1">{loanDirection(loan.details) === "lent" ? "Lent" : "Borrowed"} {dateLabel(loan.date)}</p></div><span className={`self-start text-[10px] font-mono-retro font-bold px-2 py-1 rounded-sm ${loan.remaining === 0 ? "bg-green-700/15 text-green-700 dark:text-green-300" : "bg-orange-600/15 text-orange-800 dark:text-orange-300"}`}>{loan.remaining === 0 ? "CLEARED" : loan.date > localDate() ? "UPCOMING" : "ACTIVE"}</span></div>
-        <button type="button" onClick={() => setDeleting(loan)} aria-label={`Delete loan for ${loan.details.lender}`} className="retro-btn-danger px-2 text-[10px] font-mono-retro gap-1"><Trash2 size={13} /> DELETE LOAN</button>
+        <div className="flex items-center gap-2 flex-wrap">
+          <button type="button" onClick={() => setForm({ mode: "edit", loan })} aria-label={`Edit loan for ${loan.details.lender}`} className="retro-btn-secondary px-2 text-[10px] font-mono-retro gap-1"><Pencil size={13} /> EDIT</button>
+          <button type="button" onClick={() => setDeleting(loan)} aria-label={`Delete loan for ${loan.details.lender}`} className="retro-btn-danger px-2 text-[10px] font-mono-retro gap-1"><Trash2 size={13} /> DELETE LOAN</button>
+        </div>
         {loan.details.note && <p className="text-sm opacity-75 break-words">{loan.details.note}</p>}
         {loan.details.received === false && <p className="text-xs opacity-60">Existing debt · available balance unchanged</p>}
         <div className="font-mono-retro"><p className="text-[10px] opacity-60">{loanDirection(loan.details) === "lent" ? "LEFT TO RECEIVE" : "LEFT TO REPAY"}</p><p className="font-bold text-xl break-all tabular-nums">{money(loan.remaining)}</p><p className="text-[11px] opacity-70 mt-1 break-words">{money(loan.paid)} repaid of {money(loan.amount)}</p></div>
         <div className="h-1.5 bg-current/10 overflow-hidden rounded-full" role="progressbar" aria-label={`Repayment progress for ${loan.details.lender}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, Math.round(loan.paid / loan.amount * 100))}><div className="h-full bg-green-600 dark:bg-green-400 rounded-full" style={{width: `${Math.min(100,loan.paid / loan.amount * 100)}%`}} /></div>
         {loan.credit > 0 && <p role="status" className="text-xs">Repayments exceed this loan by {money(loan.credit)}. Check payments made on other devices.</p>}
-        {loan.remaining > 0 && loan.date <= localDate() && <button className="retro-btn-secondary w-full text-xs font-mono-retro" onClick={() => setForm(loan)}>{loanDirection(loan.details) === "lent" ? "COLLECT PAYMENT" : "REPAY / CLEAR LOAN"}</button>}
-        {loan.payments.length > 0 && <details className="border-t border-current/15 pt-2"><summary className="text-xs font-mono-retro cursor-pointer py-1 flex items-center justify-between">REPAYMENT HISTORY ({loan.payments.length}) <ChevronDown size={14} /></summary><ul className="mt-2 space-y-2">{loan.payments.map(p => { const pDetails = loanDetails(p); return <li key={p._id} className="flex items-center justify-between gap-2 text-xs"><div className="min-w-0"><span>{dateLabel(p.date)}</span><span className="opacity-60 ml-2">{walletLabel(paymentSource(p))}</span>{pDetails?.note && <span className="block text-[11px] opacity-70 truncate">{pDetails.note}</span>}</div><div className="flex items-center gap-2 shrink-0"><span className="font-mono-retro font-bold">{money(p.amount)}</span><button type="button" onClick={() => setDeletingPayment({ loan, payment: p })} aria-label={`Delete payment of ${money(p.amount)} on ${dateLabel(p.date)}`} className="retro-btn-danger p-1 min-h-[26px] min-w-[26px] flex items-center justify-center"><Trash2 size={12} /></button></div></li>; })}</ul></details>}
+        {loan.date <= localDate() && <div className={`grid gap-2 ${loan.remaining > 0 ? "grid-cols-2" : "grid-cols-1"}`}>
+          {loan.remaining > 0 && <button className="retro-btn-secondary w-full text-xs font-mono-retro" onClick={() => setForm({ mode: "repay", loan })}>{loanDirection(loan.details) === "lent" ? "COLLECT PAYMENT" : "REPAY / CLEAR LOAN"}</button>}
+          <button className="retro-btn-secondary w-full text-xs font-mono-retro flex items-center justify-center gap-1" onClick={() => setForm({ mode: "addMore", loan })}><Plus size={14} /> {loanDirection(loan.details) === "lent" ? "LEND MORE" : "BORROW MORE"}</button>
+        </div>}
+        {loan.additions.length > 0 && <details className="border-t border-current/15 pt-2"><summary className="text-xs font-mono-retro cursor-pointer py-1 flex items-center justify-between">ADDED HISTORY ({loan.additions.length}) <ChevronDown size={14} /></summary><ul className="mt-2 space-y-2">{loan.additions.map(a => { const aDetails = loanDetails(a); return <li key={a._id} className="flex items-center justify-between gap-2 text-xs"><div className="min-w-0"><span>{dateLabel(a.date)}</span><span className="opacity-60 ml-2">{aDetails?.received === false ? "Existing balance unchanged" : walletLabel(paymentSource(a))}</span>{aDetails?.note && <span className="block text-[11px] opacity-70 truncate">{aDetails.note}</span>}</div><div className="flex items-center gap-2 shrink-0"><span className="font-mono-retro font-bold">{money(a.amount)}</span><button type="button" onClick={() => setDeletingEntry({ kind: "addition", loan, entry: a })} aria-label={`Delete added amount of ${money(a.amount)} on ${dateLabel(a.date)}`} className="retro-btn-danger p-1 min-h-[26px] min-w-[26px] flex items-center justify-center"><Trash2 size={12} /></button></div></li>; })}</ul></details>}
+        {loan.payments.length > 0 && <details className="border-t border-current/15 pt-2"><summary className="text-xs font-mono-retro cursor-pointer py-1 flex items-center justify-between">REPAYMENT HISTORY ({loan.payments.length}) <ChevronDown size={14} /></summary><ul className="mt-2 space-y-2">{loan.payments.map(p => { const pDetails = loanDetails(p); return <li key={p._id} className="flex items-center justify-between gap-2 text-xs"><div className="min-w-0"><span>{dateLabel(p.date)}</span><span className="opacity-60 ml-2">{walletLabel(paymentSource(p))}</span>{pDetails?.note && <span className="block text-[11px] opacity-70 truncate">{pDetails.note}</span>}</div><div className="flex items-center gap-2 shrink-0"><span className="font-mono-retro font-bold">{money(p.amount)}</span><button type="button" onClick={() => setDeletingEntry({ kind: "payment", loan, entry: p })} aria-label={`Delete payment of ${money(p.amount)} on ${dateLabel(p.date)}`} className="retro-btn-danger p-1 min-h-[26px] min-w-[26px] flex items-center justify-center"><Trash2 size={12} /></button></div></li>; })}</ul></details>}
       </article>)}</div>}
       <p className="text-xs opacity-60 leading-relaxed">Existing “Loan received” entries appear here automatically. Cleared loans stay in your history.</p>
     </main>
     <BottomNav onOpenAddExpense={() => setExpenseOpen(true)} />
     <ExpenseModal isOpen={expenseOpen} onClose={() => setExpenseOpen(false)} onSuccess={refresh} categories={categories} />
-    <DeleteConfirmModal isOpen={!!deleting} title="DELETE LOAN" message={`Delete the loan for ${deleting?.details.lender ?? ""} and all ${deleting?.payments.length ?? 0} linked payments? Their cash entries will also be removed and your available balance recalculated. This cannot be undone.`} loading={deleteBusy} onClose={() => setDeleting(null)} onConfirm={removeLoan} />
-    <DeleteConfirmModal isOpen={!!deletingPayment} title="DELETE PAYMENT" message={`Delete the ${deletingPayment ? money(deletingPayment.payment.amount) : ""} payment on ${deletingPayment ? dateLabel(deletingPayment.payment.date) : ""} for ${deletingPayment?.loan.details.lender ?? ""}? Your wallet balance and remaining loan amount will be recalculated.`} loading={deleteBusy} onClose={() => setDeletingPayment(null)} onConfirm={removePayment} />
-    {form && <LoanForm loan={form === "add" ? undefined : form} initialDirection="borrowed" onClose={() => setForm(null)} onSuccess={async direction => { if (direction) setFilter("active"); await refresh(); }} />}
+    <DeleteConfirmModal isOpen={!!deleting} title="DELETE LOAN" message={`Delete the loan for ${deleting?.details.lender ?? ""}, ${deleting?.additions.length ?? 0} added entries, and all ${deleting?.payments.length ?? 0} linked payments? Their cash entries will also be removed and your available balance recalculated. This cannot be undone.`} loading={deleteBusy} onClose={() => setDeleting(null)} onConfirm={removeLoan} />
+    <DeleteConfirmModal isOpen={!!deletingEntry} title={deletingEntry?.kind === "addition" ? "DELETE ADDED AMOUNT" : "DELETE PAYMENT"} message={`Delete the ${deletingEntry ? money(deletingEntry.entry.amount) : ""} ${deletingEntry?.kind === "addition" ? "added entry" : "payment"} on ${deletingEntry ? dateLabel(deletingEntry.entry.date) : ""} for ${deletingEntry?.loan.details.lender ?? ""}? Your wallet balance and remaining loan amount will be recalculated.`} loading={deleteBusy} onClose={() => setDeletingEntry(null)} onConfirm={removeEntry} />
+    {form && <LoanForm mode={form === "add" ? "add" : form.mode} loan={form === "add" ? undefined : form.loan} initialDirection="borrowed" onClose={() => setForm(null)} onSuccess={async shouldActivate => { if (shouldActivate) setFilter("active"); await refresh(); }} />}
   </div>;
 }
 
-function LoanForm({ loan, initialDirection, onClose, onSuccess }: { loan?: LoanSummary; initialDirection: LoanDirection; onClose: () => void; onSuccess: (direction?: LoanDirection) => Promise<void> }) {
+function LoanForm({ mode, loan, initialDirection, onClose, onSuccess }: { mode: "add" | "edit" | "repay" | "addMore"; loan?: LoanSummary; initialDirection: LoanDirection; onClose: () => void; onSuccess: (activate?: boolean) => Promise<void> }) {
+  const isEdit = mode === "edit" && !!loan;
+  const isRepay = mode === "repay" && !!loan;
+  const isAddMore = mode === "addMore" && !!loan;
+  const canChangeDirection = mode === "add" || (isEdit && loan.payments.length === 0 && loan.additions.length === 0);
   const [direction, setDirection] = useState<LoanDirection>(() => loan ? loanDirection(loan.details) : initialDirection);
   const lent = direction === "lent";
   const [full, setFull] = useState(false);
-  const [amount, setAmount] = useState("");
-  const [lender, setLender] = useState("");
-  const [received, setReceived] = useState(true);
+  const [amount, setAmount] = useState(() => isEdit ? String(loan.principalAmount) : "");
+  const [lender, setLender] = useState(() => isEdit ? loan.details.lender : "");
+  const [received, setReceived] = useState(() => isEdit ? loan.details.received !== false : true);
   const [source, setSource] = useState<PaymentSource>(() => loan ? paymentSource(loan) : "cash");
   const [mfsProvider, setMfsProvider] = useState<MfsProvider>(() => loan?.details.mfsProvider ?? "bKash");
-  const [note, setNote] = useState("");
-  const [date, setDate] = useState(localDate());
+  const [note, setNote] = useState(() => isEdit ? loan.details.note : "");
+  const [date, setDate] = useState(() => isEdit ? loan.date : localDate());
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
   const [error, setError] = useState("");
@@ -138,8 +142,8 @@ function LoanForm({ loan, initialDirection, onClose, onSuccess }: { loan?: LoanS
     event.preventDefault(); if (submitting.current) return;
     submitting.current = true; setBusy(true); setError("");
     try {
-      const deducts = loan ? !lent : (lent && received);
-      const val = loan && full ? loan.remaining : Number(amount);
+      const deducts = isRepay ? !lent : (!isEdit && lent && received);
+      const val = isRepay && full ? loan.remaining : Number(amount);
       if (deducts) {
         const bal = await getBalance();
         const availCents = Math.round(bal[source] * 100);
@@ -147,25 +151,27 @@ function LoanForm({ loan, initialDirection, onClose, onSuccess }: { loan?: LoanS
           throw new Error(`Insufficient ${walletLabel(source)} balance (৳${(availCents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} available).`);
         }
       }
-      if (loan) await repayLoan(loan._id, full ? loan.remaining : Number(amount), date, note, source, source === "mfs" ? mfsProvider : undefined);
+      if (isRepay) await repayLoan(loan._id, full ? loan.remaining : Number(amount), date, note, source, source === "mfs" ? mfsProvider : undefined);
+      else if (isAddMore) await addToLoan(loan._id, { amount: Number(amount), date, note, received, source, ...(source === "mfs" ? { mfsProvider } : {}) });
+      else if (isEdit) await updateLoan(loan._id, { lender, amount: Number(amount), date, note, received, direction, source, ...(source === "mfs" ? { mfsProvider } : {}) });
       else await addLoan({ lender, amount: Number(amount), date, note, received, direction, source, ...(source === "mfs" ? { mfsProvider } : {}) });
-      await onSuccess(loan ? undefined : direction); onClose();
+      await onSuccess(!isRepay && !isEdit); onClose();
     } catch (e) { setError(errorMessage(e)); }
     finally { submitting.current = false; setBusy(false); }
   };
   return <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center px-4 py-6"><section role="dialog" aria-modal="true" aria-labelledby="loan-form-title" className="retro-box-lg p-5 w-full max-w-md max-h-[90dvh] overflow-y-auto">
-    <div className="flex items-center justify-between gap-2 mb-4"><h2 id="loan-form-title" className="font-mono-retro font-bold">{loan ? lent ? "RECORD PAYMENT" : "REPAY LOAN" : "ADD LOAN"}</h2><button type="button" aria-label="Close loan form" disabled={busy} onClick={onClose} className="retro-btn-secondary p-2"><X size={18}/></button></div>
+    <div className="flex items-center justify-between gap-2 mb-4"><h2 id="loan-form-title" className="font-mono-retro font-bold">{isRepay ? lent ? "RECORD PAYMENT" : "REPAY LOAN" : isAddMore ? lent ? "LEND MORE" : "BORROW MORE" : isEdit ? "EDIT LOAN" : "ADD LOAN"}</h2><button type="button" aria-label="Close loan form" disabled={busy} onClick={onClose} className="retro-btn-secondary p-2"><X size={18}/></button></div>
     <form onSubmit={submit} className="space-y-4">
-      {!loan && <div role="group" aria-label="Loan type" className="grid grid-cols-2 gap-2">{([['borrowed','Borrowed','I received money'],['lent','Lent','I gave money']] as const).map(([value,title,description]) => <button key={value} type="button" disabled={busy} aria-label={title} aria-pressed={direction === value} onPointerDown={event => event.preventDefault()} onClick={() => { setDirection(value); setError(""); }} className={`${direction === value ? "retro-btn" : "retro-btn-secondary"} flex-col gap-1 py-3 text-xs`}><span className="font-bold">{title}</span><span className="text-[10px]">{description}</span></button>)}</div>}
-      {loan ? <><p className="text-sm break-words">{loan.details.lender} · {money(loan.remaining)} remaining</p><div className="grid grid-cols-2 gap-2"><button type="button" aria-pressed={!full} disabled={busy} onClick={() => setFull(false)} className={`${!full ? "retro-btn" : "retro-btn-secondary"} text-xs`}>PARTIAL PAYMENT</button><button type="button" aria-pressed={full} disabled={busy} onClick={() => setFull(true)} className={`${full ? "retro-btn" : "retro-btn-secondary"} text-xs`}>CLEAR IN FULL</button></div></> : <label className="block text-xs font-mono-retro">{lent ? "Person I lent to" : "Lender / borrowed from"}<input autoFocus required maxLength={80} disabled={busy} value={lender} onChange={e => setLender(e.target.value)} placeholder="Person, bank or organization" className="retro-input w-full mt-2" /></label>}
-      {!loan && <label className="flex gap-2 items-start text-xs"><input type="checkbox" checked={!received} onChange={e => setReceived(!e.target.checked)} disabled={busy} className="mt-0.5" /><span>{lent ? "Existing receivable only" : "Existing debt only"}<span className="block opacity-80 mt-1">{lent ? "Already lent earlier." : "Already received earlier."} Leave balances unchanged.</span></span></label>}
-      {(loan || received) && <PaymentSourcePicker value={source} onChange={setSource} mfsProvider={mfsProvider} onMfsChange={setMfsProvider} income={loan ? lent : !lent} label={loan ? lent ? "RECEIVE INTO" : "PAY FROM" : lent ? "SOURCE OF FUNDS" : "ADD TO"} balanceLabels disabled={busy} />}
-      <label className="block text-xs font-mono-retro">Amount (৳)<input autoFocus={!!loan} type="number" required min="0.01" max={loan?.remaining ?? 999999999.99} step="0.01" value={full && loan ? loan.remaining : amount} onChange={e => setAmount(e.target.value)} disabled={busy || full} className="retro-input w-full mt-2" /></label>
-      <label className="block text-xs font-mono-retro">{loan ? lent ? "Payment received date" : "Repayment date" : lent ? "Lending date" : "Borrowing date"}<input type="date" required min={loan?.date} max={localDate()} value={date} disabled={busy} onChange={e => setDate(e.target.value)} className="retro-input w-full mt-2" /></label>
+      {canChangeDirection && <div role="group" aria-label="Loan type" className="grid grid-cols-2 gap-2">{([['borrowed','Borrowed','I received money'],['lent','Lent','I gave money']] as const).map(([value,title,description]) => <button key={value} type="button" disabled={busy} aria-label={title} aria-pressed={direction === value} onPointerDown={event => event.preventDefault()} onClick={() => { setDirection(value); setError(""); }} className={`${direction === value ? "retro-btn" : "retro-btn-secondary"} flex-col gap-1 py-3 text-xs`}><span className="font-bold">{title}</span><span className="text-[10px]">{description}</span></button>)}</div>}
+      {(isRepay || isAddMore) ? <><p className="text-sm break-words">{loan.details.lender} · {money(loan.remaining)} remaining</p>{isRepay && <div className="grid grid-cols-2 gap-2"><button type="button" aria-pressed={!full} disabled={busy} onClick={() => setFull(false)} className={`${!full ? "retro-btn" : "retro-btn-secondary"} text-xs`}>PARTIAL PAYMENT</button><button type="button" aria-pressed={full} disabled={busy} onClick={() => setFull(true)} className={`${full ? "retro-btn" : "retro-btn-secondary"} text-xs`}>CLEAR IN FULL</button></div>}</> : <label className="block text-xs font-mono-retro">{lent ? "Person I lent to" : "Lender / borrowed from"}<input autoFocus required maxLength={80} disabled={busy} value={lender} onChange={e => setLender(e.target.value)} placeholder="Person, bank or organization" className="retro-input w-full mt-2" /></label>}
+      {!isRepay && <label className="flex gap-2 items-start text-xs"><input type="checkbox" checked={!received} onChange={e => setReceived(!e.target.checked)} disabled={busy} className="mt-0.5" /><span>{lent ? "Existing receivable only" : "Existing debt only"}<span className="block opacity-80 mt-1">{lent ? "Already lent earlier." : "Already received earlier."} Leave balances unchanged.</span></span></label>}
+      {(isRepay || received) && <PaymentSourcePicker value={source} onChange={setSource} mfsProvider={mfsProvider} onMfsChange={setMfsProvider} income={isRepay ? lent : !lent} label={isRepay ? lent ? "RECEIVE INTO" : "PAY FROM" : lent ? "SOURCE OF FUNDS" : "ADD TO"} balanceLabels disabled={busy} />}
+      <label className="block text-xs font-mono-retro">{isEdit ? "Initial amount (৳)" : "Amount (৳)"}<input autoFocus={isRepay || isAddMore} type="number" required min="0.01" max={isRepay ? loan.remaining : 999999999.99} step="0.01" value={isRepay && full ? loan.remaining : amount} onChange={e => setAmount(e.target.value)} disabled={busy || (isRepay && full)} className="retro-input w-full mt-2" /></label>
+      <label className="block text-xs font-mono-retro">{isRepay ? lent ? "Payment received date" : "Repayment date" : lent ? "Lending date" : "Borrowing date"}<input type="date" required min={isRepay || isAddMore ? loan?.date : undefined} max={localDate()} value={date} disabled={busy} onChange={e => setDate(e.target.value)} className="retro-input w-full mt-2" /></label>
       <label className="block text-xs font-mono-retro">Note (optional)<textarea maxLength={150} rows={2} value={note} disabled={busy} onChange={e => setNote(e.target.value)} className="retro-input w-full mt-2" /></label>
-      <p className="text-xs opacity-80">{loan ? `${full ? money(loan.remaining) : "This payment"} will be ${lent ? "added to" : "deducted from"} your ${source === "bank" ? "bank" : source === "mfs" ? "MFS" : "cash"} balance.` : received ? `This amount will be ${lent ? "deducted from" : "added to"} your ${source === "bank" ? "bank" : source === "mfs" ? "MFS" : "cash"} balance.` : `Only the ${lent ? "receivable" : "debt"} is recorded. Your balances will not change.`}</p>
+      <p className="text-xs opacity-80">{isRepay ? `${full ? money(loan.remaining) : "This payment"} will be ${lent ? "added to" : "deducted from"} your ${source === "bank" ? "bank" : source === "mfs" ? "MFS" : "cash"} balance.` : received ? `This amount will be ${lent ? "deducted from" : "added to"} your ${source === "bank" ? "bank" : source === "mfs" ? "MFS" : "cash"} balance.` : `Only the ${lent ? "receivable" : "debt"} is recorded. Your balances will not change.`}</p>
       {error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{error}</p>}
-      <button type="submit" disabled={busy} className="retro-btn w-full text-xs flex items-center justify-center gap-2"><Check size={16}/>{busy ? "SAVING…" : loan ? full ? lent ? "CONFIRM FULL PAYMENT" : "CONFIRM FULL REPAYMENT" : lent ? "SAVE PAYMENT RECEIVED" : "SAVE REPAYMENT" : lent ? "SAVE LENDING" : "SAVE LOAN"}</button>
+      <button type="submit" disabled={busy} className="retro-btn w-full text-xs flex items-center justify-center gap-2"><Check size={16}/>{busy ? "SAVING…" : isRepay ? full ? lent ? "CONFIRM FULL PAYMENT" : "CONFIRM FULL REPAYMENT" : lent ? "SAVE PAYMENT RECEIVED" : "SAVE REPAYMENT" : isAddMore ? lent ? "SAVE LENT AMOUNT" : "SAVE BORROWED AMOUNT" : isEdit ? "SAVE CHANGES" : lent ? "SAVE LENDING" : "SAVE LOAN"}</button>
     </form>
   </section></div>;
 }
