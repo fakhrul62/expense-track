@@ -14,13 +14,17 @@ export function validSyncExpenseNote(note: string, categoryId: string): boolean 
   if (note.startsWith("EXTRACK-SAVING:1:")) {
     return categoryId === SAVING_CATEGORY && savingDetails({ _id: "", amount: 1, categoryId, date: "2026-01-01", note }) !== null;
   }
+  if (note.startsWith("EXTRACK-LOAN:1:")) {
+    return loanDetails({ _id: "", amount: 1, categoryId, date: "2026-01-01", note }) !== null;
+  }
   return true;
 }
 export function isV2OnlyExpense(expense: Pick<CloudExpense, "note" | "categoryId">): boolean {
   const item = { _id: "", amount: 1, date: "2026-01-01", ...expense };
   if (transferDetails(expense.note) || savingDetails(item)) return true;
   if (moneyDetails(expense.note)?.source === "mfs") return true;
-  if (loanDetails(item)?.source === "mfs") return true;
+  const loan = loanDetails(item);
+  if (loan?.source === "mfs" || loan?.kind === "addition") return true;
   return false;
 }
 const validId = (value: unknown): value is string => typeof value === "string" && /^(?:[a-f0-9]{24}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}|default-(bus|rickshaw|metro|food))$/.test(value);
@@ -156,15 +160,23 @@ export async function syncHandler(req: NextRequest) {
         // Keep actual money movements when their principal was deleted elsewhere. Converting
         // them to ordinary entries makes them visible, editable and deletable from Home.
         const recoveryId = "20000000-0000-4000-8000-000000000003";
+        const otherIncomeId = "10000000-0000-4000-8000-000000000005";
         for (const item of all.filter(item => item.store === "expenses" && !item.deleted)) {
           const expense = item.record as CloudExpense;
           const details = loanDetails(expense);
-          if (details?.kind !== "payment" && !(details?.kind === "addition" && details.received !== false)) continue;
+          if (details?.kind !== "payment" && details?.kind !== "addition") continue;
           const principal = liveLoans.get(details.loanId!);
           if (principal && loanDirection(loanDetails(principal)!) === loanDirection(details)) continue;
           if (!changes.length) await states.updateOne({ userId }, { $inc: { revision: 1 } }, options);
+          if (details.kind === "addition" && details.received === false) {
+            await records.updateOne({ _id: item._id }, { $set: { deleted: true } }, options);
+            item.deleted = true;
+            continue;
+          }
           const incoming = isIncomeCategory(expense.categoryId);
-          let categoryId = COLLECTION_CATEGORY;
+          const isBorrowedAddition = details.kind === "addition" && incoming;
+          const recoveryName = isBorrowedAddition ? "Income: Other money received" : incoming ? "Income: Owed money repaid" : "Unlinked loan payment";
+          let categoryId = isBorrowedAddition ? otherIncomeId : COLLECTION_CATEGORY;
           if (!incoming) {
             const named = all.find(c => c.store === "categories" && !c.deleted && c.categoryName === "unlinked loan payment" && !isIncomeCategory(c.recordId));
             categoryId = named?.recordId ?? (all.some(c => c.recordId === recoveryId && c.categoryName !== "unlinked loan payment") ? new mongoose.Types.ObjectId().toHexString() : recoveryId);
@@ -172,29 +184,40 @@ export async function syncHandler(req: NextRequest) {
           if (!all.some(c => c.store === "categories" && c.recordId === categoryId && !c.deleted)) {
             const now = new Date().toISOString();
             const previousCategory = all.find(c => c.store === "categories" && c.recordId === categoryId);
-            const category: CloudCategory = { _id: categoryId, name: incoming ? "Income: Owed money repaid" : "Unlinked loan payment", icon: "🤝", isDefault: false, createdAt: previousCategory?.record?.createdAt ?? now, updatedAt: now };
+            const category: CloudCategory = { _id: categoryId, name: recoveryName, icon: isBorrowedAddition ? "💰" : "🤝", isDefault: false, createdAt: previousCategory?.record?.createdAt ?? now, updatedAt: now };
             await records.updateOne({ userId, store: "categories", recordId: categoryId }, { $set: { record: category, categoryName: category.name.toLowerCase(), deleted: false } }, { ...options, upsert: true });
             if (previousCategory) { previousCategory.record = category; previousCategory.deleted = false; }
             else all.push({ _id: new mongoose.Types.ObjectId(), userId, store: "categories", recordId: categoryId, record: category, categoryName: category.name.toLowerCase(), deleted: false });
           }
-          const note = transactionNote(expense) ?? "Loan payment";
+          const note = transactionNote(expense) ?? "Loan entry";
           // Older API records may have a longer envelope than current loan forms allow.
           let shortened = note;
           while (true) { try { encodeMoney(shortened, paymentSource(expense), details.mfsProvider); break; } catch { shortened = shortened.slice(0, -1); } }
           const recovered: CloudExpense = { ...expense, categoryId, note: encodeMoney(shortened, paymentSource(expense), details.mfsProvider), updatedAt: new Date().toISOString() };
           await records.updateOne({ _id: item._id }, { $set: { record: recovered, recoveryOriginal: item.recoveryOriginal ?? expense } }, options);
           item.record = recovered;
-          warnings.add("A payment's loan no longer exists. Its money movement was kept as a standalone entry; review, edit or delete it from Home.");
+          warnings.add("A loan entry's parent loan no longer exists. Its money movement was kept as a standalone entry; review, edit or delete it from Home.");
         }
+        const savingRecoveryId = "20000000-0000-4000-8000-000000000006";
         const liveSavingPlans = new Set(all.filter(item => item.store === "expenses" && !item.deleted && savingDetails(item.record)?.kind === "plan").map(item => item.recordId));
         for (const item of all.filter(item => item.store === "expenses" && !item.deleted)) {
           const expense = item.record as CloudExpense;
           const sDetails = savingDetails(expense);
           if (sDetails?.kind !== "deposit" || (sDetails.savingId && liveSavingPlans.has(sDetails.savingId))) continue;
           if (!changes.length) await states.updateOne({ userId }, { $inc: { revision: 1 } }, options);
+          const named = all.find(c => c.store === "categories" && !c.deleted && c.categoryName === "unlinked savings deposit" && !isIncomeCategory(c.recordId));
+          const categoryId = named?.recordId ?? (all.some(c => c.recordId === savingRecoveryId && c.categoryName !== "unlinked savings deposit") ? new mongoose.Types.ObjectId().toHexString() : savingRecoveryId);
+          if (!all.some(c => c.store === "categories" && c.recordId === categoryId && !c.deleted)) {
+            const now = new Date().toISOString();
+            const previousCategory = all.find(c => c.store === "categories" && c.recordId === categoryId);
+            const category: CloudCategory = { _id: categoryId, name: "Unlinked savings deposit", icon: "🐷", isDefault: false, createdAt: previousCategory?.record?.createdAt ?? now, updatedAt: now };
+            await records.updateOne({ userId, store: "categories", recordId: categoryId }, { $set: { record: category, categoryName: category.name.toLowerCase(), deleted: false } }, { ...options, upsert: true });
+            if (previousCategory) { previousCategory.record = category; previousCategory.deleted = false; }
+            else all.push({ _id: new mongoose.Types.ObjectId(), userId, store: "categories", recordId: categoryId, record: category, categoryName: category.name.toLowerCase(), deleted: false });
+          }
           let shortened = transactionNote(expense) ?? "Savings deposit";
           while (true) { try { encodeMoney(shortened, paymentSource(expense), sDetails.mfsProvider); break; } catch { shortened = shortened.slice(0, -1); } }
-          const recovered: CloudExpense = { ...expense, note: encodeMoney(shortened, paymentSource(expense), sDetails.mfsProvider), updatedAt: new Date().toISOString() };
+          const recovered: CloudExpense = { ...expense, categoryId, note: encodeMoney(shortened, paymentSource(expense), sDetails.mfsProvider), updatedAt: new Date().toISOString() };
           await records.updateOne({ _id: item._id }, { $set: { record: recovered, recoveryOriginal: item.recoveryOriginal ?? expense } }, options);
           item.record = recovered;
           warnings.add("A savings deposit's plan no longer exists. Its money movement was kept as a standalone entry.");

@@ -4,12 +4,13 @@ import React, { useRef, useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import { X, Plus, Trash2 } from "lucide-react";
-import { addLoan, getBalance, getCategories, saveExpense, saveExpenses, localDate, errorMessage } from "@/lib/local-store";
+import { addLoan, addToLoan, getBalance, getCategories, getTransactions, saveExpense, saveExpenses, localDate, errorMessage } from "@/lib/local-store";
 import PaymentSourcePicker from "@/components/PaymentSourcePicker";
 import CategoryIcon from "@/components/CategoryIcon";
 import CategoryModal from "@/components/CategoryModal";
 import { isIncomeCategory } from "@/lib/income";
-import { moneyDetails, moneyNoteCapacity, paymentSource, walletLabel, BANK_CATEGORY, type MfsProvider, type PaymentSource } from "@/lib/wallet";
+import { loanDirection, loanSummaries } from "@/lib/loan-ledger";
+import { MFS_PROVIDERS, entryMfsProvider, moneyDetails, moneyNoteCapacity, paymentSource, walletLabel, BANK_CATEGORY, type MfsProvider, type PaymentSource } from "@/lib/wallet";
 import { useModal } from "@/lib/use-modal";
 
 export interface CategoryType { _id: string; name: string; icon: string; isDefault: boolean }
@@ -38,13 +39,15 @@ export default function ExpenseModal(props: ExpenseModalProps) {
   return props.isOpen ? <ExpenseForm {...props} /> : null;
 }
 
+type ShortfallItem = { source: PaymentSource; mfsProvider?: MfsProvider; available: number; shortfall: number; date: string };
+
 function ExpenseForm({ income = false, isOpen, onClose, onSuccess, categories, editingExpense, duplicateExpense }: ExpenseModalProps) {
   const seed = editingExpense ?? duplicateExpense;
   const seedMoney = moneyDetails(seed?.note);
-  const [rows, setRows] = useState<Draft[]>(() => [{ key: crypto.randomUUID(), amount: seed?.amount.toString() ?? "", categoryId: seed ? (typeof seed.categoryId === "object" ? seed.categoryId._id : seed.categoryId) : categories[0]?._id ?? "", note: seedMoney?.note ?? seed?.note ?? "", source: seed ? paymentSource(seed) : income && categories[0]?._id === BANK_CATEGORY ? "bank" : "cash", mfsProvider: seedMoney?.mfsProvider ?? "bKash", date: editingExpense?.date ?? localDate() }]);
+  const [rows, setRows] = useState<Draft[]>(() => [{ key: crypto.randomUUID(), amount: seed?.amount.toString() ?? "", categoryId: seed ? (typeof seed.categoryId === "object" ? seed.categoryId._id : seed.categoryId) : categories[0]?._id ?? "", note: seedMoney?.note ?? seed?.note ?? "", source: seed ? paymentSource(seed) : income && categories[0]?._id === BANK_CATEGORY ? "bank" : "cash", mfsProvider: (seed ? entryMfsProvider(seed) : undefined) ?? "bKash", date: editingExpense?.date ?? localDate() }]);
   const [activeKey, setActiveKey] = useState(rows[0].key);
   const [error, setError] = useState("");
-  const [insufficient, setInsufficient] = useState<{ source: PaymentSource; mfsProvider?: MfsProvider; available: number; shortfall: number } | null>(null);
+  const [insufficient, setInsufficient] = useState<ShortfallItem[] | null>(null);
   const [loanLender, setLoanLender] = useState("");
   const [loading, setLoading] = useState(false);
   const [categoryList, setCategoryList] = useState<CategoryType[]>(categories);
@@ -88,26 +91,49 @@ function ExpenseForm({ income = false, isOpen, onClose, onSuccess, categories, e
     submitting.current = true; setLoading(true); setError(""); setInsufficient(null);
     try {
       if (!income) {
+        const today = localDate();
         const bal = await getBalance();
-        const availableCents: Record<PaymentSource, number> = {
+        const bucketKey = (source: PaymentSource, provider?: MfsProvider) => source === "mfs" ? `mfs:${provider ?? "Other"}` : source;
+        const availableCents: Record<string, number> = {
           cash: Math.round(bal.cash * 100),
           bank: Math.round(bal.bank * 100),
-          mfs: Math.round(bal.mfs * 100),
         };
-        if (editingExpense && !isIncomeCategory(editingExpense.categoryId)) {
-          availableCents[paymentSource(editingExpense)] += Math.round(editingExpense.amount * 100);
+        for (const p of MFS_PROVIDERS) availableCents[`mfs:${p}`] = Math.round((bal.mfsProviders[p] ?? 0) * 100);
+        if (editingExpense && editingExpense.date <= today && !isIncomeCategory(editingExpense.categoryId)) {
+          const prevSrc = paymentSource(editingExpense);
+          const key = bucketKey(prevSrc, entryMfsProvider(editingExpense));
+          availableCents[key] = (availableCents[key] ?? 0) + Math.round(editingExpense.amount * 100);
         }
-        const neededCents: Record<PaymentSource, number> = { cash: 0, bank: 0, mfs: 0 };
-        for (const row of rows) neededCents[row.source] += Math.round(Number(row.amount) * 100);
-        for (const source of ["cash", "bank", "mfs"] as const) {
-          if (neededCents[source] > availableCents[source]) {
-            const avail = availableCents[source] / 100;
-            const shortfall = (neededCents[source] - availableCents[source]) / 100;
-            const mfsRow = rows.find(r => r.source === "mfs");
-            setInsufficient({ source, mfsProvider: mfsRow?.mfsProvider, available: avail, shortfall });
-            setError(`Insufficient ${walletLabel(source)} balance (৳${avail.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} available, ৳${shortfall.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} short).`);
-            return;
+        const neededCents: Record<string, { cents: number; source: PaymentSource; mfsProvider?: MfsProvider; date: string }> = {};
+        for (const row of rows) {
+          if (row.date > today) continue;
+          const key = bucketKey(row.source, row.source === "mfs" ? row.mfsProvider : undefined);
+          const current = neededCents[key];
+          neededCents[key] = {
+            cents: (current?.cents ?? 0) + Math.round(Number(row.amount) * 100),
+            source: row.source,
+            mfsProvider: row.source === "mfs" ? row.mfsProvider : undefined,
+            date: current && current.date < row.date ? current.date : row.date,
+          };
+        }
+        const shortfalls: ShortfallItem[] = [];
+        for (const [key, need] of Object.entries(neededCents)) {
+          const availCents = availableCents[key] ?? 0;
+          if (need.cents > availCents) {
+            shortfalls.push({
+              source: need.source,
+              mfsProvider: need.mfsProvider,
+              available: Math.max(0, availCents) / 100,
+              shortfall: (need.cents - Math.max(0, availCents)) / 100,
+              date: need.date,
+            });
           }
+        }
+        if (shortfalls.length > 0) {
+          setInsufficient(shortfalls);
+          const first = shortfalls[0];
+          setError(`Insufficient ${walletLabel(first.source, false, first.mfsProvider)} balance (৳${first.available.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} available, ৳${first.shortfall.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} short).`);
+          return;
         }
       }
       const inputs = rows.map(row => ({ amount: Number(row.amount), categoryId: row.categoryId, note: row.note, date: row.date, source: row.source, ...(row.source === "mfs" ? { mfsProvider: row.mfsProvider } : {}) }));
@@ -118,21 +144,43 @@ function ExpenseForm({ income = false, isOpen, onClose, onSuccess, categories, e
     finally { submitting.current = false; setLoading(false); }
   }
   async function borrowShortfallAndSave() {
-    if (!insufficient || submitting.current) return;
+    if (!insufficient?.length || submitting.current) return;
     const lender = loanLender.trim();
     if (!lender) { setError("Enter who you borrowed from to add the loan."); return; }
+    for (const [index, row] of rows.entries()) {
+      const invalid = validDraft(row);
+      if (invalid) { setActiveKey(row.key); setError(`${batch ? `Expense ${index + 1}: ` : ""}${invalid}`); return; }
+    }
     submitting.current = true; setLoading(true); setError("");
     try {
-      await addLoan({
-        lender,
-        amount: insufficient.shortfall,
-        date: rows[0].date,
-        note: "Covered expense shortfall",
-        received: true,
-        direction: "borrowed",
-        source: insufficient.source,
-        ...(insufficient.source === "mfs" && insufficient.mfsProvider ? { mfsProvider: insufficient.mfsProvider } : {}),
-      });
+      const today = localDate();
+      const existingLoans = loanSummaries(await getTransactions(undefined, true), today)
+        .filter(l => loanDirection(l.details) === "borrowed" && l.details.lender.toLowerCase() === lender.toLowerCase());
+      for (const item of insufficient) {
+        const loanDate = item.date <= today ? item.date : today;
+        const match = existingLoans.find(l => l.date <= loanDate);
+        if (match) {
+          await addToLoan(match._id, {
+            amount: item.shortfall,
+            date: loanDate,
+            note: "Covered expense shortfall",
+            received: true,
+            source: item.source,
+            ...(item.source === "mfs" && item.mfsProvider ? { mfsProvider: item.mfsProvider } : {}),
+          });
+        } else {
+          await addLoan({
+            lender,
+            amount: item.shortfall,
+            date: loanDate,
+            note: "Covered expense shortfall",
+            received: true,
+            direction: "borrowed",
+            source: item.source,
+            ...(item.source === "mfs" && item.mfsProvider ? { mfsProvider: item.mfsProvider } : {}),
+          });
+        }
+      }
       const inputs = rows.map(row => ({ amount: Number(row.amount), categoryId: row.categoryId, note: row.note, date: row.date, source: row.source, ...(row.source === "mfs" ? { mfsProvider: row.mfsProvider } : {}) }));
       if (canBatch) await saveExpenses(inputs, rows.map(row => row.key));
       else await saveExpense(inputs[0], editingExpense?._id);
@@ -156,7 +204,7 @@ function ExpenseForm({ income = false, isOpen, onClose, onSuccess, categories, e
           {insufficient && (
             <div className="retro-box p-3 space-y-2.5 text-xs">
               <p className="font-mono-retro font-bold">
-                Add ৳{insufficient.shortfall.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} shortfall as a Loan?
+                Add ৳{(insufficient.reduce((s, i) => s + Math.round(i.shortfall * 100), 0) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} shortfall as a Loan?
               </p>
               <input
                 type="text"

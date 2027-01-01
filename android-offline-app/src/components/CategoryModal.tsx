@@ -87,9 +87,11 @@ function CategoryForm({
       const ctx = canvas.getContext("2d");
       if (!ctx) throw new Error("Image processing is unavailable in this browser.");
 
-      const scale = Math.min(size / img.width, size / img.height);
-      const w = img.width * scale;
-      const h = img.height * scale;
+      const srcW = img.naturalWidth || img.width || size;
+      const srcH = img.naturalHeight || img.height || size;
+      const scale = Math.min(size / srcW, size / srcH);
+      const w = srcW * scale;
+      const h = srcH * scale;
       ctx.clearRect(0, 0, size, size);
       ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
 

@@ -58,6 +58,15 @@ export default function ReportsPage() {
           <span className="text-xs opacity-80 font-bold">NET CASH FLOW</span>
           <p data-testid="report-net" className="text-base font-bold tabular-nums break-all text-right">{money(report.net)}</p>
         </div>
+        {(report.loanSavingIn > 0 || report.loanSavingOut > 0) && (
+          <div className="flex justify-between items-center gap-3 pt-2 border-t border-current/15">
+            <div>
+              <span className="text-xs opacity-80 font-bold block">LOANS &amp; SAVINGS FLOW</span>
+              <span className="text-[10px] opacity-65">In {money(report.loanSavingIn)} · Out {money(report.loanSavingOut)}</span>
+            </div>
+            <p data-testid="report-loan-saving-net" className="text-sm font-bold tabular-nums break-all text-right">{money(report.loanSavingNet)}</p>
+          </div>
+        )}
       </section>
       <section className="retro-box p-4 space-y-5"><h2 className="text-base font-bold">Category breakdown</h2>{!report.count?<p className="text-sm opacity-80 py-4">No entries in this period. Try another date range.</p>:[true,false].map(incoming=>{
         const groups=report.categories.filter(c=>c.income===incoming),total=incoming?report.income:report.expense;

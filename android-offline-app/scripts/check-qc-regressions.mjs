@@ -6,7 +6,7 @@ const cache=new Map();
 function load(path){if(cache.has(path))return cache.get(path);const exports={};cache.set(path,exports);vm.runInNewContext(ts.transpileModule(readFileSync(path,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{exports,require:n=>load(n.replace('@/','src/')+'.ts')});return exports;}
 const {reservedIncomeName}=load('src/lib/income.ts');
 const {encodeMoney,moneyNoteCapacity}=load('src/lib/wallet.ts');
-const {loanSummaries,encodeLoan,LOAN_CATEGORY,REPAYMENT_CATEGORY,LENT_CATEGORY,COLLECTION_CATEGORY}=load('src/lib/loan-ledger.ts');
+const {loanSummaries,encodeLoan,isPersonalSpending,LOAN_CATEGORY,REPAYMENT_CATEGORY,LENT_CATEGORY,COLLECTION_CATEGORY}=load('src/lib/loan-ledger.ts');
 const {makeReport,reportCSV}=load('src/lib/reports.ts');
 for(const name of ['income: salary','INCOME: Salary',' Income : Salary ','Income:Salary'])assert(reservedIncomeName(name));
 assert(!reservedIncomeName('Salary spending'));
@@ -38,4 +38,15 @@ assert.equal(loans.find(l=>l._id==='lend').amount,650);
 assert.equal(loans.find(l=>l._id==='lend').remaining,600);
 assert.equal(loans.find(l=>l._id==='lend').additions.length,1);
 assert.equal(loans.find(l=>l._id==='borrow').payments[0]._id,'future');
+// Future-dated loan principal has 0 postedRemaining today while keeping scheduled remaining.
+const [futureLoan]=loanSummaries([entry('fut-loan',LOAN_CATEGORY,2000,encodeLoan({kind:'loan',lender:'Future',note:''}),'2026-11-20')],'2026-11-14');
+assert.equal(futureLoan.postedRemaining,0);
+assert.equal(futureLoan.remaining,2000);
+// encodeLoan enforces the 500-char storage envelope limit.
+assert.throws(()=>encodeLoan({kind:'loan',lender:'"'.repeat(80),note:'"'.repeat(200)}));
+// isPersonalSpending excludes loans, repayments, and income while counting real expenses.
+assert.equal(isPersonalSpending(entry('food','default-food',250,'Lunch')),true);
+assert.equal(isPersonalSpending(rows[0]),false);
+assert.equal(isPersonalSpending(rows[2]),false);
+assert.equal(isPersonalSpending(rows[1]),false);
 console.log('PASS: reserved names, serialized note budgets, control-whitespace CSV safety and grouped loan direction/date arithmetic');

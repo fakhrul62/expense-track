@@ -2,7 +2,7 @@
 
 import React, { useRef, useState } from "react";
 import { ArrowLeftRight, X } from "lucide-react";
-import { getBalance, saveTransfer, localDate, errorMessage } from "@/lib/local-store";
+import { saveTransfer, localDate, errorMessage } from "@/lib/local-store";
 import { MFS_PROVIDERS, transferDetails, transferNoteCapacity, walletLabel, type MfsProvider, type PaymentSource } from "@/lib/wallet";
 import { useModal } from "@/lib/use-modal";
 import type { ExpenseItem } from "@/components/ExpenseModal";
@@ -43,13 +43,35 @@ function TransferForm({ isOpen, onClose, onSuccess, editingTransfer }: TransferM
   const toLabel = walletLabel(to, false, to === "mfs" ? toMfs : undefined);
 
   function pickFrom(nextFrom: PaymentSource) {
-    if (nextFrom === to) setTo(from);
+    if (nextFrom === to) {
+      if (nextFrom === "mfs") {
+        if (fromMfs === toMfs) setToMfs(fromMfs === "bKash" ? "Nagad" : "bKash");
+      } else {
+        setTo(from);
+      }
+    }
     setFrom(nextFrom);
     setError("");
   }
   function pickTo(nextTo: PaymentSource) {
-    if (nextTo === from) setFrom(to);
+    if (nextTo === from) {
+      if (nextTo === "mfs") {
+        if (fromMfs === toMfs) setToMfs(fromMfs === "bKash" ? "Nagad" : "bKash");
+      } else {
+        setFrom(to);
+      }
+    }
     setTo(nextTo);
+    setError("");
+  }
+  function pickFromMfs(next: MfsProvider) {
+    if (from === "mfs" && to === "mfs" && next === toMfs) setToMfs(fromMfs === next ? (next === "bKash" ? "Nagad" : "bKash") : fromMfs);
+    setFromMfs(next);
+    setError("");
+  }
+  function pickToMfs(next: MfsProvider) {
+    if (from === "mfs" && to === "mfs" && next === fromMfs) setFromMfs(toMfs === next ? (next === "bKash" ? "Nagad" : "bKash") : toMfs);
+    setToMfs(next);
     setError("");
   }
 
@@ -60,12 +82,6 @@ function TransferForm({ isOpen, onClose, onSuccess, editingTransfer }: TransferM
     setBusy(true);
     setError("");
     try {
-      const bal = await getBalance();
-      let availCents = Math.round(bal[from] * 100);
-      if (editingTransfer && existing?.from === from) availCents += Math.round(editingTransfer.amount * 100);
-      if (Math.round(Number(amount) * 100) > availCents) {
-        throw new Error(`Insufficient ${fromLabel} balance (৳${(availCents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} available).`);
-      }
       await saveTransfer({ amount: Number(amount), from, to, date, note, ...(from === "mfs" ? { fromMfs } : {}), ...(to === "mfs" ? { toMfs } : {}) }, editingTransfer?._id);
       onSuccess();
       onClose();
@@ -110,7 +126,7 @@ function TransferForm({ isOpen, onClose, onSuccess, editingTransfer }: TransferM
             {from === "mfs" && (
               <label className="block font-mono-retro text-[11px] font-bold">
                 FROM MFS SERVICE
-                <select aria-label="From MFS provider" value={fromMfs} onChange={(e) => setFromMfs(e.target.value as MfsProvider)} disabled={busy} className="retro-input w-full mt-1 py-1.5 text-xs font-normal">
+                <select aria-label="From MFS provider" value={fromMfs} onChange={(e) => pickFromMfs(e.target.value as MfsProvider)} disabled={busy} className="retro-input w-full mt-1 py-1.5 text-xs font-normal">
                   {MFS_PROVIDERS.map((p) => <option key={p} value={p}>{p}</option>)}
                 </select>
               </label>
@@ -136,14 +152,14 @@ function TransferForm({ isOpen, onClose, onSuccess, editingTransfer }: TransferM
             {to === "mfs" && (
               <label className="block font-mono-retro text-[11px] font-bold">
                 TO MFS SERVICE
-                <select aria-label="To MFS provider" value={toMfs} onChange={(e) => setToMfs(e.target.value as MfsProvider)} disabled={busy} className="retro-input w-full mt-1 py-1.5 text-xs font-normal">
+                <select aria-label="To MFS provider" value={toMfs} onChange={(e) => pickToMfs(e.target.value as MfsProvider)} disabled={busy} className="retro-input w-full mt-1 py-1.5 text-xs font-normal">
                   {MFS_PROVIDERS.map((p) => <option key={p} value={p}>{p}</option>)}
                 </select>
               </label>
             )}
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-3 items-end">
             <label className="block min-w-0 font-mono-retro text-xs font-bold">
               AMOUNT (৳)
               <input
@@ -159,7 +175,7 @@ function TransferForm({ isOpen, onClose, onSuccess, editingTransfer }: TransferM
                 disabled={busy}
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
-                className="retro-input w-full min-w-0 mt-2 font-mono-retro text-lg font-bold"
+                className="retro-input w-full min-w-0 mt-2 !h-[52px] box-border font-mono-retro text-lg font-bold"
               />
             </label>
             <label className="block min-w-0 font-mono-retro text-xs font-bold">
@@ -171,7 +187,7 @@ function TransferForm({ isOpen, onClose, onSuccess, editingTransfer }: TransferM
                 disabled={busy}
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
-                className="retro-input w-full min-w-0 mt-2 text-xs"
+                className="retro-input w-full min-w-0 mt-2 !h-[52px] box-border text-xs"
               />
             </label>
           </div>
