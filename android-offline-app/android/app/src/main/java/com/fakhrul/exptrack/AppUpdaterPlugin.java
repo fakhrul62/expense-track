@@ -60,8 +60,8 @@ public class AppUpdaterPlugin extends Plugin {
         for (int count = 0; count < 4; count++) {
             if (!"https".equals(url.getProtocol()) || !("api.github.com".equals(url.getHost()) || "raw.githubusercontent.com".equals(url.getHost()))) throw new IOException("Untrusted update source.");
             HttpURLConnection connection = (HttpURLConnection) url.openConnection();
-            connection.setConnectTimeout(15000); connection.setReadTimeout(30000); connection.setInstanceFollowRedirects(false);
-            connection.setRequestProperty("User-Agent", "EXPTRACK-Android-Updater"); connection.setRequestProperty("Accept", "application/vnd.github+json");
+            connection.setUseCaches(false); connection.setConnectTimeout(15000); connection.setReadTimeout(30000); connection.setInstanceFollowRedirects(false);
+            connection.setRequestProperty("Cache-Control", "no-cache"); connection.setRequestProperty("User-Agent", "EXPTRACK-Android-Updater"); connection.setRequestProperty("Accept", "application/vnd.github+json");
             int status = connection.getResponseCode();
             if (status >= 300 && status < 400) { String next = connection.getHeaderField("Location"); connection.disconnect(); if (next == null) throw new IOException("Invalid update redirect."); url = new URL(url, next); continue; }
             if (status != 200) { connection.disconnect(); if (status == 404) throw new FileNotFoundException("The latest update files are not available yet. Try again later."); throw new IOException(status == 403 || status == 429 ? "GitHub is busy or its request limit was reached. Try again later." : status == 404 ? "The latest update files are not available yet. Try again later." : "GitHub could not be reached. Try again when connected."); }
@@ -83,7 +83,7 @@ public class AppUpdaterPlugin extends Plugin {
         worker.execute(() -> { try { call.resolve(state()); } catch (Exception error) { call.reject("Could not read update status. Please check for updates again."); } });
     }
     private JSONObject fetchBranchSpec(String branch) throws Exception {
-        JSONObject result = new JSONObject(text(raw(branch, "android-update.json")));
+        JSONObject result = new JSONObject(text(raw(branch, "android-update.json") + "?t=" + System.currentTimeMillis()));
         result.put("commit", branch);
         UpdateVerifier.validateSpec(result);
         return result;

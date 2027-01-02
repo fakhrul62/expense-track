@@ -73,6 +73,9 @@ assert.equal(balances.mfsProviders.bKash, -2000);
 
 const rep = makeReport(entries, '2026-11', '2026-12-10');
 assert.equal(rep.income, 10000);
-assert.equal(rep.expense, 2000);
+assert.equal(rep.expense, 0);
+assert.equal(rep.loanSavingOut, 2000);
+assert.equal(rep.loanSavingNet, -2000);
+assert.equal(rep.closing, 8000);
 
 console.log('PASS: savings summaries, installment due-date advance, wallet deductions, historical exclusion, and reports.');

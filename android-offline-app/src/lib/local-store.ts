@@ -1,6 +1,6 @@
-import { encodeMoney, encodeTransfer, paymentSource, transferDetails, walletBalances, type MfsProvider, type PaymentSource, BANK_CATEGORY, TRANSFER_CATEGORY } from "@/lib/wallet";
+import { assertNonNegativeWallets, encodeMoney, encodeTransfer, entryMfsProvider, paymentSource, transferDetails, walletBalances, type MfsProvider, type PaymentSource, BANK_CATEGORY, TRANSFER_CATEGORY } from "@/lib/wallet";
 import { INCOME_SOURCES, isIncomeCategory, isValidCategoryIcon, reservedIncomeName } from "@/lib/income";
-import { encodeLoan, loanDetails, loanSummaries, LOAN_CATEGORY, REPAYMENT_CATEGORY, LENT_CATEGORY, COLLECTION_CATEGORY, loanDirection, type LoanDirection } from "@/lib/loan-ledger";
+import { encodeLoan, isPersonalSpending, loanDetails, loanSummaries, LOAN_CATEGORY, REPAYMENT_CATEGORY, LENT_CATEGORY, COLLECTION_CATEGORY, loanDirection, type LoanDirection } from "@/lib/loan-ledger";
 import { encodeSaving, savingDetails, savingSummaries, SAVING_CATEGORY, type SavingFrequency } from "@/lib/savings-ledger";
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import { openDB, type DBSchema } from "idb";
@@ -223,13 +223,31 @@ function validateExpenseInput(input: ExpenseInput) {
   if (input.source !== undefined && input.source !== "cash" && input.source !== "bank" && input.source !== "mfs") throw new Error("Choose Cash, Bank / Card, or MFS.");
   return cents;
 }
-async function saveLedgerEntry(input: ExpenseInput, id?: string) {
-  await initializeStore();
+function buildLedgerItem(input: ExpenseInput, id = "preview"): ExpenseItem {
   const cents = validateExpenseInput(input);
-  const now = new Date().toISOString();
   const preserveNote = input.note.startsWith("EXTRACK-LOAN:1:") || input.note.startsWith("EXTRACK-TRANSFER:1:") || input.note.startsWith("EXTRACK-SAVING:1:");
   const resolvedSource = input.source ?? (input.categoryId === BANK_CATEGORY ? "bank" : "cash");
-  await put("expenses", { ...input, note: preserveNote ? input.note.trim() : encodeMoney(input.note, resolvedSource, resolvedSource === "mfs" ? input.mfsProvider : undefined), amount: cents / 100, _id: id ?? crypto.randomUUID(), createdAt: now, updatedAt: now });
+  return {
+    _id: id,
+    amount: cents / 100,
+    categoryId: input.categoryId,
+    date: input.date,
+    note: preserveNote ? input.note.trim() : encodeMoney(input.note, resolvedSource, resolvedSource === "mfs" ? input.mfsProvider : undefined),
+  };
+}
+async function assertLedgerWalletSafety(replacements: ExpenseItem[], removedIds: string[] = [], existingEntries?: ExpenseItem[]) {
+  const before = existingEntries ?? await getTransactions(undefined, true);
+  const drop = new Set([...removedIds, ...replacements.map(r => r._id)]);
+  const after = [...before.filter(e => !drop.has(e._id)), ...replacements];
+  assertNonNegativeWallets(before, after, localDate());
+}
+async function saveLedgerEntry(input: ExpenseInput, id?: string, skipBalanceCheck = false) {
+  await initializeStore();
+  const entryId = id ?? crypto.randomUUID();
+  const built = buildLedgerItem(input, entryId);
+  if (!skipBalanceCheck) await assertLedgerWalletSafety([built]);
+  const now = new Date().toISOString();
+  await put("expenses", { ...input, note: built.note ?? "", amount: built.amount, _id: entryId, createdAt: now, updatedAt: now });
 }
 export async function saveExpenses(inputs: ExpenseInput[], ids: string[]) {
   const accountId = activeAccount;
@@ -243,6 +261,7 @@ export async function saveExpenses(inputs: ExpenseInput[], ids: string[]) {
     return { ...input, amount: cents / 100, note: encodeMoney(input.note, resolvedSource, resolvedSource === "mfs" ? input.mfsProvider : undefined), _id: ids[index], createdAt: now, updatedAt: now };
   });
   await initializeStore();
+  await assertLedgerWalletSafety(records);
   if (accountId !== activeAccount) throw new Error("Account changed. Reopen the form and try again.");
   if (isNative()) { await native.putBatch({ accountId, records }); changed(); return; }
   const database = await db();
@@ -271,7 +290,7 @@ export async function saveExpense(input: ExpenseInput, id?: string) {
   if (id && savingDetails(previous ?? { _id: id, ...input })) throw new Error("Manage this entry on the Savings page.");
   if (id && transferDetails(previous?.note ?? input.note)) throw new Error("Edit wallet transfers using the Transfer dialog.");
   if (input.categoryId === LOAN_CATEGORY || input.categoryId === REPAYMENT_CATEGORY || input.categoryId === LENT_CATEGORY || input.categoryId === TRANSFER_CATEGORY || input.categoryId === SAVING_CATEGORY || input.note.startsWith("EXTRACK-LOAN:1:") || input.note.startsWith("EXTRACK-TRANSFER:1:") || input.note.startsWith("EXTRACK-SAVING:1:")) throw new Error("Record loans, savings, or transfers in their own section.");
-  await saveLedgerEntry({ ...input, ...(input.source === undefined && previous ? { source: paymentSource(previous) } : {}) }, id);
+  await saveLedgerEntry({ ...input, ...(input.source === undefined && previous ? { source: paymentSource(previous), ...(paymentSource(previous) === "mfs" && entryMfsProvider(previous) ? { mfsProvider: entryMfsProvider(previous) } : {}) } : {}) }, id);
 }
 async function ensureLoanCategory(id: string, name: string, icon = "🏦") {
   const categories = await allCategories();
@@ -302,15 +321,92 @@ export async function updateLoan(id: string, input: { amount: number; lender: st
   const lender = input.lender.trim();
   if (!lender || lender.length > 80) throw new Error("Enter a lender name within 80 characters.");
   if (input.note.length > 150) throw new Error("Keep the note within 150 characters.");
-  if (input.date > localDate()) throw new Error("Choose today or an earlier borrowing date.");
-  const existing = (await getTransactions(undefined, true)).find(e => e._id === id);
-  if (!existing || loanDetails(existing)?.kind !== "loan") throw new Error("This loan no longer exists. Refresh and try again.");
-  const direction = input.direction ?? loanDirection(loanDetails(existing)!);
+  const today = localDate();
+  if (input.date > today) throw new Error("Choose today or an earlier borrowing date.");
+  const all = await getTransactions(undefined, true);
+  const existing = all.find(e => e._id === id);
+  const prevDetails = existing ? loanDetails(existing) : null;
+  const loan = loanSummaries(all, today).find(e => e._id === id);
+  if (!existing || prevDetails?.kind !== "loan" || !loan) throw new Error("This loan no longer exists. Refresh and try again.");
+  const direction = input.direction ?? loanDirection(prevDetails);
   if (direction !== "borrowed" && direction !== "lent") throw new Error("Choose I Owe or Owed to Me.");
+  if ((loan.payments.length > 0 || loan.additions.length > 0) && direction !== loanDirection(prevDetails)) {
+    throw new Error("Cannot change loan direction while added entries or repayments exist.");
+  }
+  const earliestChild = [...loan.additions, ...loan.payments].map(e => e.date).sort()[0];
+  if (earliestChild && input.date > earliestChild) {
+    throw new Error(`Loan date cannot be after an existing addition or repayment (${earliestChild}).`);
+  }
   validateExpenseInput({ ...input, categoryId: LOAN_CATEGORY });
+  const addedCents = loan.additions.filter(a => a.date <= today).reduce((s, a) => s + Math.round(a.amount * 100), 0);
+  const paidCents = loan.payments.filter(p => p.date <= today).reduce((s, p) => s + Math.round(p.amount * 100), 0);
+  if (Math.round(input.amount * 100) + addedCents < paidCents) {
+    throw new Error("Total loan amount cannot be less than the amount already repaid.");
+  }
   const categoryId = direction === "lent" ? await ensureLoanCategory(LENT_CATEGORY, "Money lent") : LOAN_CATEGORY;
   const source = input.source ?? "cash";
-  await saveLedgerEntry({ amount: input.amount, categoryId, date: input.date, note: encodeLoan({ kind: "loan", lender, note: input.note.trim(), received: input.received, direction, source, ...(source === "mfs" && input.mfsProvider ? { mfsProvider: input.mfsProvider } : {}) }) }, id);
+  const principalInput: ExpenseInput = { amount: input.amount, categoryId, date: input.date, note: encodeLoan({ kind: "loan", lender, note: input.note.trim(), received: input.received, direction, source, ...(source === "mfs" && input.mfsProvider ? { mfsProvider: input.mfsProvider } : {}) }), source };
+  const childUpdates: { id: string; input: ExpenseInput }[] = [];
+  if (prevDetails.lender !== lender) {
+    for (const item of all) {
+      const d = loanDetails(item);
+      if (d && (d.kind === "addition" || d.kind === "payment") && d.loanId === id) {
+        const catId = typeof item.categoryId === "string" ? item.categoryId : item.categoryId._id;
+        childUpdates.push({ id: item._id, input: { amount: item.amount, categoryId: catId, date: item.date, note: encodeLoan({ ...d, lender }), source: paymentSource(item) } });
+      }
+    }
+  }
+  await assertLedgerWalletSafety([buildLedgerItem(principalInput, id), ...childUpdates.map(u => buildLedgerItem(u.input, u.id))], [], all);
+  await saveLedgerEntry(principalInput, id, true);
+  for (const u of childUpdates) await saveLedgerEntry(u.input, u.id, true);
+}
+export async function updateLoanAddition(id: string, input: { amount: number; date: string; note: string; received: boolean; source?: PaymentSource; mfsProvider?: MfsProvider }) {
+  if (input.note.length > 150) throw new Error("Keep the note within 150 characters.");
+  const today = localDate();
+  const all = await getTransactions(undefined, true);
+  const existing = all.find(e => e._id === id);
+  const details = existing ? loanDetails(existing) : null;
+  if (!existing || details?.kind !== "addition" || !details.loanId) throw new Error("This loan addition no longer exists. Refresh and try again.");
+  const loan = loanSummaries(all, today).find(e => e._id === details.loanId);
+  if (!loan) throw new Error("The parent loan no longer exists. Refresh and try again.");
+  if (input.date < loan.date || input.date > today) throw new Error("Choose a date between the original loan and today.");
+  validateExpenseInput({ ...input, categoryId: LOAN_CATEGORY });
+  const otherAddedCents = loan.additions.filter(a => a._id !== id && a.date <= today).reduce((s, a) => s + Math.round(a.amount * 100), 0);
+  const basePrincipalCents = loan.date <= today ? Math.round(loan.principalAmount * 100) : 0;
+  const paidCents = loan.payments.filter(p => p.date <= today).reduce((s, p) => s + Math.round(p.amount * 100), 0);
+  if (basePrincipalCents + otherAddedCents + Math.round(input.amount * 100) < paidCents) {
+    throw new Error("Total loan amount cannot be less than the amount already repaid.");
+  }
+  const direction = loanDirection(loan.details);
+  const categoryId = direction === "lent" ? await ensureLoanCategory(LENT_CATEGORY, "Money lent") : LOAN_CATEGORY;
+  const source = input.source ?? "cash";
+  const nextInput: ExpenseInput = { amount: input.amount, categoryId, date: input.date, note: encodeLoan({ kind: "addition", lender: loan.details.lender.slice(0, 80), loanId: loan._id, note: input.note.trim(), received: input.received, direction, source, ...(source === "mfs" && input.mfsProvider ? { mfsProvider: input.mfsProvider } : {}) }), source };
+  await assertLedgerWalletSafety([buildLedgerItem(nextInput, id)], [], all);
+  await saveLedgerEntry(nextInput, id, true);
+}
+export async function updateLoanPayment(id: string, input: { amount: number; date: string; note: string; source?: PaymentSource; mfsProvider?: MfsProvider }) {
+  if (input.note.length > 150) throw new Error("Keep the note within 150 characters.");
+  const today = localDate();
+  const all = await getTransactions(undefined, true);
+  const existing = all.find(e => e._id === id);
+  const details = existing ? loanDetails(existing) : null;
+  if (!existing || details?.kind !== "payment" || !details.loanId) throw new Error("This repayment no longer exists. Refresh and try again.");
+  const loan = loanSummaries(all, today).find(e => e._id === details.loanId);
+  if (!loan) throw new Error("The parent loan no longer exists. Refresh and try again.");
+  if (input.date < loan.date || input.date > today) throw new Error("Choose a repayment date between borrowing and today.");
+  validateExpenseInput({ ...input, categoryId: REPAYMENT_CATEGORY });
+  const otherPaidCents = loan.payments.filter(p => p._id !== id && p.date <= today).reduce((s, p) => s + Math.round(p.amount * 100), 0);
+  const maxCents = Math.max(0, Math.round(loan.amount * 100) - otherPaidCents);
+  const newCents = Math.round(input.amount * 100);
+  if (!Number.isFinite(input.amount) || newCents < 1 || newCents > maxCents) {
+    throw new Error("Repayment must be greater than zero and no more than the remaining balance.");
+  }
+  const direction = loanDirection(loan.details);
+  const categoryId = direction === "lent" ? COLLECTION_CATEGORY : await ensureLoanCategory(REPAYMENT_CATEGORY, "Loan repayment");
+  const source = input.source ?? "cash";
+  const nextInput: ExpenseInput = { amount: input.amount, categoryId, date: input.date, note: encodeLoan({ kind: "payment", lender: loan.details.lender.slice(0, 80), loanId: loan._id, note: input.note.trim(), direction, source, ...(source === "mfs" && input.mfsProvider ? { mfsProvider: input.mfsProvider } : {}) }), source };
+  await assertLedgerWalletSafety([buildLedgerItem(nextInput, id)], [], all);
+  await saveLedgerEntry(nextInput, id, true);
 }
 export async function addToLoan(id: string, input: { amount: number; date: string; note: string; received: boolean; source?: PaymentSource; mfsProvider?: MfsProvider }) {
   const loan = loanSummaries(await getTransactions(undefined, true), localDate()).find(e => e._id === id);
@@ -366,16 +462,25 @@ export async function updateSaving(id: string, input: { title: string; amount: n
   const title = input.title.trim();
   if (!title || title.length > 80) throw new Error("Enter a savings name within 80 characters.");
   if (input.note.length > 150) throw new Error("Keep the note within 150 characters.");
-  if (input.funded && input.date > localDate()) throw new Error("Choose today or an earlier date for funded savings.");
-  const existing = (await getTransactions(undefined, true)).find(e => e._id === id);
-  if (!existing || savingDetails(existing)?.kind !== "plan") throw new Error("This savings plan no longer exists. Refresh and try again.");
+  const today = localDate();
+  if (input.funded && input.date > today) throw new Error("Choose today or an earlier date for funded savings.");
+  const all = await getTransactions(undefined, true);
+  const existing = all.find(e => e._id === id);
+  const prevDetails = existing ? savingDetails(existing) : null;
+  const plan = savingSummaries(all, today).find(s => s._id === id);
+  if (!existing || prevDetails?.kind !== "plan" || !plan) throw new Error("This savings plan no longer exists. Refresh and try again.");
+  const earliestDeposit = plan.deposits.map(d => d.date).sort()[0];
+  if (earliestDeposit && input.date > earliestDeposit) {
+    throw new Error(`Start date cannot be after an existing deposit (${earliestDeposit}).`);
+  }
   validateExpenseInput({ ...input, categoryId: SAVING_CATEGORY });
   const categoryId = await ensureLoanCategory(SAVING_CATEGORY, "Savings deposit", "🐷");
   const source = input.source ?? "cash";
-  await saveLedgerEntry({
+  const planInput: ExpenseInput = {
     amount: input.amount,
     categoryId,
     date: input.date,
+    source,
     note: encodeSaving({
       kind: "plan",
       title,
@@ -387,7 +492,50 @@ export async function updateSaving(id: string, input: { title: string; amount: n
       source,
       ...(source === "mfs" && input.mfsProvider ? { mfsProvider: input.mfsProvider } : {}),
     }),
-  }, id);
+  };
+  const depositUpdates: { id: string; input: ExpenseInput }[] = [];
+  if (prevDetails.title !== title) {
+    for (const item of plan.deposits) {
+      const d = savingDetails(item);
+      if (d?.kind === "deposit") {
+        depositUpdates.push({ id: item._id, input: { amount: item.amount, categoryId, date: item.date, note: encodeSaving({ ...d, title: title.slice(0, 80) }), source: paymentSource(item) } });
+      }
+    }
+  }
+  await assertLedgerWalletSafety([buildLedgerItem(planInput, id), ...depositUpdates.map(u => buildLedgerItem(u.input, u.id))], [], all);
+  await saveLedgerEntry(planInput, id, true);
+  for (const u of depositUpdates) await saveLedgerEntry(u.input, u.id, true);
+}
+export async function updateSavingDeposit(id: string, input: { amount: number; date: string; note: string; source?: PaymentSource; mfsProvider?: MfsProvider }) {
+  if (input.note.length > 150) throw new Error("Keep the note within 150 characters.");
+  const today = localDate();
+  const all = await getTransactions(undefined, true);
+  const existing = all.find(e => e._id === id);
+  const details = existing ? savingDetails(existing) : null;
+  if (!existing || details?.kind !== "deposit" || !details.savingId) throw new Error("This deposit no longer exists. Refresh and try again.");
+  const plan = savingSummaries(all, today).find(s => s._id === details.savingId);
+  if (!plan) throw new Error("This savings plan no longer exists. Refresh and try again.");
+  if (input.date < plan.date || input.date > today) throw new Error("Choose a deposit date between the start date and today.");
+  validateExpenseInput({ ...input, categoryId: SAVING_CATEGORY });
+  const categoryId = await ensureLoanCategory(SAVING_CATEGORY, "Savings deposit", "🐷");
+  const source = input.source ?? "cash";
+  const nextInput: ExpenseInput = {
+    amount: input.amount,
+    date: input.date,
+    categoryId,
+    source,
+    note: encodeSaving({
+      kind: "deposit",
+      title: plan.details.title.slice(0, 80),
+      savingId: plan._id,
+      note: input.note.trim(),
+      funded: true,
+      source,
+      ...(source === "mfs" && input.mfsProvider ? { mfsProvider: input.mfsProvider } : {}),
+    }),
+  };
+  await assertLedgerWalletSafety([buildLedgerItem(nextInput, id)], [], all);
+  await saveLedgerEntry(nextInput, id, true);
 }
 export async function depositSaving(id: string, amount: number, date: string, note: string, source: PaymentSource = "cash", mfsProvider?: MfsProvider) {
   const plan = savingSummaries(await getTransactions(undefined, true), localDate()).find(s => s._id === id);
@@ -414,6 +562,9 @@ export async function depositSaving(id: string, amount: number, date: string, no
 export async function deleteSaving(id: string) {
   const accountId = activeAccount;
   if (!accountId) throw new Error("Sign in before deleting savings.");
+  const all = await getTransactions(undefined, true);
+  const removedIds = all.filter(r => r._id === id || (savingDetails(r)?.kind === "deposit" && savingDetails(r)?.savingId === id)).map(r => r._id);
+  await assertLedgerWalletSafety([], removedIds, all);
   if (isNative()) { await native.removeSaving({ accountId, id }); changed(); return; }
   const database = await db();
   if (accountId !== activeAccount) throw new Error("Account changed. Try again.");
@@ -434,13 +585,21 @@ export async function deleteSaving(id: string) {
   changed();
 }
 export async function deleteSavingDeposit(id: string) {
-  const entry = (await getTransactions(undefined, true)).find(e => e._id === id);
+  const all = await getTransactions(undefined, true);
+  const entry = all.find(e => e._id === id);
   if (!entry || savingDetails(entry)?.kind !== "deposit") throw new Error("This deposit no longer exists. Refresh and try again.");
+  await assertLedgerWalletSafety([], [id], all);
   return remove("expenses", id);
 }
 export async function deleteLoan(id: string) {
   const accountId = activeAccount;
   if (!accountId) throw new Error("Sign in before deleting a loan.");
+  const all = await getTransactions(undefined, true);
+  const removedIds = all.filter(r => {
+    const d = loanDetails(r);
+    return r._id === id || ((d?.kind === "payment" || d?.kind === "addition") && d.loanId === id);
+  }).map(r => r._id);
+  await assertLedgerWalletSafety([], removedIds, all);
   if (isNative()) { await native.removeLoan({ accountId, id }); changed(); return; }
   const database = await db();
   if (accountId !== activeAccount) throw new Error("Account changed. Try again.");
@@ -483,26 +642,41 @@ export async function updateCategory(id: string, name: string, icon: string) {
   await put("categories", { ...existing, name: valid.name, icon: valid.icon, updatedAt: new Date().toISOString() });
 }
 export async function deleteLoanPayment(id: string) {
-  const entry = (await getTransactions(undefined, true)).find(e => e._id === id);
+  const all = await getTransactions(undefined, true);
+  const entry = all.find(e => e._id === id);
   if (!entry || loanDetails(entry)?.kind !== "payment") throw new Error("This repayment no longer exists. Refresh and try again.");
+  await assertLedgerWalletSafety([], [id], all);
   return remove("expenses", id);
 }
 export async function deleteLoanAddition(id: string) {
-  const entry = (await getTransactions(undefined, true)).find(e => e._id === id);
-  if (!entry || loanDetails(entry)?.kind !== "addition") throw new Error("This loan addition no longer exists. Refresh and try again.");
+  const today = localDate();
+  const all = await getTransactions(undefined, true);
+  const entry = all.find(e => e._id === id);
+  const details = entry ? loanDetails(entry) : null;
+  if (!entry || details?.kind !== "addition") throw new Error("This loan addition no longer exists. Refresh and try again.");
+  const loan = details.loanId ? loanSummaries(all, today).find(l => l._id === details.loanId) : undefined;
+  if (loan) {
+    const entryCents = entry.date <= today ? Math.round(entry.amount * 100) : 0;
+    if (Math.round(loan.amount * 100) - entryCents < Math.round(loan.paid * 100)) {
+      throw new Error("Cannot delete this added amount because repayments already exceed the remaining loan total.");
+    }
+  }
+  await assertLedgerWalletSafety([], [id], all);
   return remove("expenses", id);
 }
 export const deleteExpense = async (id: string) => {
-  const entry = (await getTransactions(undefined, true)).find(e => e._id === id);
+  const all = await getTransactions(undefined, true);
+  const entry = all.find(e => e._id === id);
   if (entry && loanDetails(entry)) throw new Error("Loan records are kept with their repayment history.");
   if (entry && savingDetails(entry)) throw new Error("Manage savings entries on the Savings page.");
+  await assertLedgerWalletSafety([], [id], all);
   return remove("expenses", id);
 };
 export const deleteCategory = (id: string) => { if (isIncomeCategory(id)) throw new Error("Income sources cannot be deleted."); return remove("categories", id); };
 
 export async function getCategories() { return (await allCategories()).filter(c => !isIncomeCategory(c._id) && c._id !== REPAYMENT_CATEGORY && c._id !== LENT_CATEGORY && c._id !== TRANSFER_CATEGORY && c._id !== SAVING_CATEGORY && !["loan repayment", "money lent", "wallet transfer", "savings deposit"].includes(c.name.toLowerCase())); }
 export async function getIncomeCategories() { return (await allCategories()).filter(c => isIncomeCategory(c._id) && c._id !== LOAN_CATEGORY).sort((a,b) => INCOME_SOURCES.findIndex(([id]) => id === a._id) - INCOME_SOURCES.findIndex(([id]) => id === b._id)).map(c => ({ ...c, name: c.name.replace(/^Income: /, '') })); }
-export async function getExpenses(month: string) { return (await getTransactions(month)).filter(e => !isIncomeCategory(e.categoryId) && !transferDetails(e.note) && savingDetails(e)?.funded !== false); }
+export async function getExpenses(month: string) { return (await getTransactions(month)).filter(isPersonalSpending); }
 export async function getBalance() {
   return walletBalances(await getTransactions(), localDate());
 }

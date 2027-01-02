@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
-import { MFS_PROVIDERS, moneyDetails, paymentSource, transferDetails, walletLabel, type MfsProvider } from "@/lib/wallet";
-import { loanDetails, transactionNote } from "@/lib/loan-ledger";
+import { MFS_PROVIDERS, entryMfsProvider, paymentSource, transferDetails, walletLabel, type MfsProvider } from "@/lib/wallet";
+import { isPersonalSpending, loanDetails, transactionNote } from "@/lib/loan-ledger";
 import { savingDetails } from "@/lib/savings-ledger";
 import { isIncomeCategory, incomeLabel } from "@/lib/income";
 
@@ -112,7 +112,11 @@ export default function DashboardPage() {
   useEffect(() => {
     const refresh = () => { void getCategories().then(setCategories).catch(err => setError(errorMessage(err))); void fetchExpenses(); };
     window.addEventListener("exptrack:cloud-change", refresh);
-    return () => window.removeEventListener("exptrack:cloud-change", refresh);
+    window.addEventListener("exptrack:local-change", refresh);
+    return () => {
+      window.removeEventListener("exptrack:cloud-change", refresh);
+      window.removeEventListener("exptrack:local-change", refresh);
+    };
   }, [fetchExpenses]);
 
   useEffect(() => {
@@ -150,8 +154,8 @@ export default function DashboardPage() {
     return expenses.filter((item) => {
       const incoming = isIncomeCategory(item.categoryId);
       const transfer = transferDetails(item.note);
-      if (typeFilter === "expense" && (incoming || transfer)) return false;
-      if (typeFilter === "income" && (!incoming || transfer)) return false;
+      if (typeFilter === "expense" && !isPersonalSpending(item)) return false;
+      if (typeFilter === "income" && (!incoming || transfer || loanDetails(item) || savingDetails(item))) return false;
       if (sourceFilter !== "all" && (transfer ? transfer.from !== sourceFilter && transfer.to !== sourceFilter : paymentSource(item) !== sourceFilter)) return false;
       const catId = typeof item.categoryId === "string" ? item.categoryId : item.categoryId._id;
       if (categoryFilter !== "all" && catId !== categoryFilter) return false;
@@ -160,7 +164,7 @@ export default function DashboardPage() {
   }, [expenses, typeFilter, sourceFilter, categoryFilter]);
 
   const monthlyTotal = useMemo(() => {
-    return expenses.reduce((sum, e) => sum + (e.date > todayStr || isIncomeCategory(e.categoryId) || transferDetails(e.note) || savingDetails(e)?.funded === false ? 0 : Math.round(e.amount * 100)), 0) / 100;
+    return expenses.reduce((sum, e) => sum + (e.date > todayStr || !isPersonalSpending(e) ? 0 : Math.round(e.amount * 100)), 0) / 100;
   }, [expenses, todayStr]);
 
   // Group expenses by date (most recent first)
@@ -176,7 +180,7 @@ export default function DashboardPage() {
     const sortedDates = Object.keys(groups).sort((a, b) => b.localeCompare(a));
     const visibleIds = new Set(filteredExpenses.slice(0, visibleCount).map(item => item._id));
     return sortedDates.map((date) => {
-      const dayTotal = groups[date].reduce((sum, item) => sum + (isIncomeCategory(item.categoryId) || transferDetails(item.note) || savingDetails(item)?.funded === false ? 0 : Math.round(item.amount * 100)), 0) / 100;
+      const dayTotal = groups[date].reduce((sum, item) => sum + (!isPersonalSpending(item) ? 0 : Math.round(item.amount * 100)), 0) / 100;
       const items = groups[date].filter(item => visibleIds.has(item._id));
       return {
         date,
@@ -543,7 +547,7 @@ export default function DashboardPage() {
                                 {transfer && <span className="text-orange-700 dark:text-orange-300 mr-1">TRANSFER</span>}
                                 {catName}
                               </h4>
-                              <p className="text-[10px] opacity-60 mt-1">{transfer ? "Wallet transfer" : historicalSaving ? "Existing savings" : walletLabel(paymentSource(item), false, moneyDetails(item.note)?.mfsProvider)}</p>
+                              <p className="text-[10px] opacity-60 mt-1">{transfer ? "Wallet transfer" : historicalSaving ? "Existing savings" : walletLabel(paymentSource(item), false, entryMfsProvider(item))}</p>
                               {(transfer ? transfer.note : transactionNote(item)) && (
                                 <p className="font-sans text-xs opacity-75 truncate mt-0.5">
                                   {transfer ? transfer.note : transactionNote(item)}

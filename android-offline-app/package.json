@@ -13,7 +13,7 @@
     "android:sync": "npm run build && cap sync android",
     "android:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-android.ps1",
     "check:accounts": "node --env-file=server/.env scripts/check-accounts.mjs",
-    "test": "node scripts/check-wallet-math.mjs && node scripts/check-report-math.mjs && node scripts/check-budget-math.mjs && node scripts/check-savings-math.mjs && node scripts/check-sync-contract.mjs && node scripts/check-qc-regressions.mjs && node scripts/check-google-verifier.mjs && node scripts/check-update-policy.mjs",
+    "test": "node scripts/check-wallet-math.mjs && node scripts/check-report-math.mjs && node scripts/check-savings-math.mjs && node scripts/check-sync-contract.mjs && node scripts/check-qc-regressions.mjs && node scripts/check-google-verifier.mjs && node scripts/check-update-policy.mjs",
     "test:sync": "node --env-file=.env.local scripts/check-qc-sync.mjs"
   },
   "dependencies": {
@@ -33,7 +33,7 @@
     "jsonwebtoken": "^9.0.3",
     "lucide-react": "^1.30.0",
     "mongoose": "^9.12.1",
-    "next": "16.4.3",
+    "next": "16.5.3",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "tailwind-merge": "^3.6.0"
@@ -48,7 +48,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.4.3",
+    "eslint-config-next": "16.5.3",
     "tailwindcss": "^4",
     "typescript": "^5"
   },

@@ -12,19 +12,25 @@ const isSource = (s: unknown): s is PaymentSource => s === "cash" || s === "bank
 const isMfsProvider = (p: unknown): p is MfsProvider => typeof p === "string" && (MFS_PROVIDERS as readonly string[]).includes(p);
 export const walletLabel = (source: PaymentSource, balance = false, mfsProvider?: MfsProvider) =>
   source === "bank" ? (balance ? "Bank Balance" : "Bank / Card") : source === "mfs" ? (balance ? "MFS Balance" : mfsProvider ? `MFS (${mfsProvider})` : "MFS") : balance ? "Cash Balance" : "Cash";
+const validTransferPair = (from: PaymentSource, to: PaymentSource, fromMfs?: MfsProvider, toMfs?: MfsProvider) =>
+  from !== to || (from === "mfs" && Boolean(fromMfs) && Boolean(toMfs) && fromMfs !== toMfs);
 export function transferDetails(note = ""): { from: PaymentSource; to: PaymentSource; note: string; fromMfs?: MfsProvider; toMfs?: MfsProvider } | null {
   if (!note.startsWith(TRANSFER_PREFIX)) return null;
   try {
     const data = JSON.parse(note.slice(TRANSFER_PREFIX.length));
-    if (isSource(data.from) && isSource(data.to) && data.from !== data.to && typeof data.note === "string") {
-      return { from: data.from, to: data.to, note: data.note, ...(isMfsProvider(data.fromMfs) ? { fromMfs: data.fromMfs } : {}), ...(isMfsProvider(data.toMfs) ? { toMfs: data.toMfs } : {}) };
+    const fromMfs = data.from === "mfs" && isMfsProvider(data.fromMfs) ? data.fromMfs : undefined;
+    const toMfs = data.to === "mfs" && isMfsProvider(data.toMfs) ? data.toMfs : undefined;
+    if (isSource(data.from) && isSource(data.to) && validTransferPair(data.from, data.to, fromMfs, toMfs) && typeof data.note === "string") {
+      return { from: data.from, to: data.to, note: data.note, ...(fromMfs ? { fromMfs } : {}), ...(toMfs ? { toMfs } : {}) };
     }
   } catch { /* Ignore malformed transfer metadata. */ }
   return null;
 }
 export function encodeTransfer(from: PaymentSource, to: PaymentSource, note: string, fromMfs?: MfsProvider, toMfs?: MfsProvider) {
-  if (from === to) throw new Error("Choose two different wallets for a transfer.");
-  const payload = { from, to, note: note.trim(), ...(from === "mfs" && fromMfs ? { fromMfs } : {}), ...(to === "mfs" && toMfs ? { toMfs } : {}) };
+  const fMfs = from === "mfs" ? fromMfs : undefined;
+  const tMfs = to === "mfs" ? toMfs : undefined;
+  if (!validTransferPair(from, to, fMfs, tMfs)) throw new Error("Choose two different wallets or MFS services for a transfer.");
+  const payload = { from, to, note: note.trim(), ...(fMfs ? { fromMfs: fMfs } : {}), ...(tMfs ? { toMfs: tMfs } : {}) };
   const encoded = TRANSFER_PREFIX + JSON.stringify(payload);
   if (encoded.length > 500) throw new Error("Please shorten the note so it fits with its transfer details.");
   return encoded;
@@ -62,6 +68,16 @@ export function paymentSource(entry: Pick<ExpenseItem, "note" | "categoryId">): 
   const id = typeof entry.categoryId === "string" ? entry.categoryId : entry.categoryId._id;
   return id === BANK_CATEGORY ? "bank" : "cash";
 }
+export function entryMfsProvider(entry: Pick<ExpenseItem, "note">): MfsProvider | undefined {
+  const money = moneyDetails(entry.note);
+  if (money?.mfsProvider) return money.mfsProvider;
+  for (const prefix of ["EXTRACK-LOAN:1:", "EXTRACK-SAVING:1:"] as const) {
+    if (entry.note?.startsWith(prefix)) {
+      try { const d = JSON.parse(entry.note.slice(prefix.length)); if (isMfsProvider(d.mfsProvider)) return d.mfsProvider; } catch { /* Legacy fallback. */ }
+    }
+  }
+  return undefined;
+}
 export function walletBalances(entries: ExpenseItem[], today: string) {
   const cents = { cash: 0, bank: 0, mfs: 0 };
   const mfsCents: Record<string, number> = {};
@@ -80,26 +96,45 @@ export function walletBalances(entries: ExpenseItem[], today: string) {
       if (transfer.to === "mfs") addMfs(transfer.toMfs, delta);
       continue;
     }
-    let loanMfs: MfsProvider | undefined;
     if (entry.note?.startsWith("EXTRACK-LOAN:1:")) {
       try {
         const d = JSON.parse(entry.note.slice("EXTRACK-LOAN:1:".length));
         if (d.received === false) continue;
-        if (isMfsProvider(d.mfsProvider)) loanMfs = d.mfsProvider;
       } catch { /* Legacy fallback. */ }
     }
     if (entry.note?.startsWith("EXTRACK-SAVING:1:")) {
       try {
         const d = JSON.parse(entry.note.slice("EXTRACK-SAVING:1:".length));
         if (d.funded === false) continue;
-        if (isMfsProvider(d.mfsProvider)) loanMfs = d.mfsProvider;
       } catch { /* Legacy fallback. */ }
     }
     const source = paymentSource(entry);
     const delta = Math.round(entry.amount * 100) * (isIncomeCategory(entry.categoryId) ? 1 : -1);
     cents[source] += delta;
-    if (source === "mfs") addMfs(moneyDetails(entry.note)?.mfsProvider ?? loanMfs, delta);
+    if (source === "mfs") addMfs(entryMfsProvider(entry), delta);
   }
   const mfsProviders = Object.fromEntries(Object.entries(mfsCents).map(([k, v]) => [k, v / 100])) as Partial<Record<MfsProvider, number>>;
   return { cash: cents.cash / 100, bank: cents.bank / 100, mfs: cents.mfs / 100, available: (cents.cash + cents.bank + cents.mfs) / 100, mfsProviders };
+}
+export function assertNonNegativeWallets(beforeEntries: ExpenseItem[], afterEntries: ExpenseItem[], today: string) {
+  const before = walletBalances(beforeEntries, today);
+  const after = walletBalances(afterEntries, today);
+  for (const provider of MFS_PROVIDERS) {
+    const prevCents = Math.round((before.mfsProviders[provider] ?? 0) * 100);
+    const nextCents = Math.round((after.mfsProviders[provider] ?? 0) * 100);
+    if (nextCents < 0 && nextCents < prevCents) {
+      const avail = Math.max(0, prevCents) / 100;
+      const short = -nextCents / 100;
+      throw new Error(`Insufficient ${walletLabel("mfs", false, provider)} balance (৳${avail.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} available, ৳${short.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} short).`);
+    }
+  }
+  for (const source of ["cash", "bank", "mfs"] as const) {
+    const prevCents = Math.round(before[source] * 100);
+    const nextCents = Math.round(after[source] * 100);
+    if (nextCents < 0 && nextCents < prevCents) {
+      const avail = Math.max(0, prevCents) / 100;
+      const short = -nextCents / 100;
+      throw new Error(`Insufficient ${walletLabel(source)} balance (৳${avail.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} available, ৳${short.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} short).`);
+    }
+  }
 }

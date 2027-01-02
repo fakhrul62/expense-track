@@ -29,7 +29,13 @@ export function loanDetails(item: ExpenseItem): Details | null {
   }
   return category === LOAN_CATEGORY ? { kind: "loan", lender: item.note?.trim() || "Loan received", note: "" } : null;
 }
-export const encodeLoan = (details: Details) => PREFIX + JSON.stringify(details);
+export const encodeLoan = (details: Details) => {
+  const encoded = PREFIX + JSON.stringify(details);
+  if (encoded.length > 500) throw new Error("Please shorten the lender name or note.");
+  return encoded;
+};
+export const isPersonalSpending = (item: ExpenseItem) =>
+  !isIncomeCategory(item.categoryId) && !transferDetails(item.note) && !loanDetails(item) && !savingDetails(item);
 export function transactionNote(item: ExpenseItem) {
   const transfer = transferDetails(item.note);
   if (transfer) return `${walletLabel(transfer.from, false, transfer.fromMfs)} → ${walletLabel(transfer.to, false, transfer.toMfs)}${transfer.note ? ` · ${transfer.note}` : ""}`;
@@ -62,9 +68,13 @@ export function loanSummaries(entries: ExpenseItem[], today: string) {
     const additions = (additionGroups.get(key) ?? []).sort((a,b) => b.date.localeCompare(a.date));
     const paidCents = payments.filter(p => p.date <= today).reduce((sum,p) => sum + Math.round(p.amount * 100), 0);
     const addedCents = additions.filter(a => a.date <= today).reduce((sum,a) => sum + Math.round(a.amount * 100), 0);
-    const principalCents = Math.round(entry.amount * 100) + addedCents;
+    const scheduledAddedCents = additions.reduce((sum,a) => sum + Math.round(a.amount * 100), 0);
+    const postedPrincipalCents = (entry.date <= today ? Math.round(entry.amount * 100) : 0) + addedCents;
+    const principalCents = entry.date > today ? Math.round(entry.amount * 100) + scheduledAddedCents : postedPrincipalCents;
     return { ...entry, principalAmount: entry.amount, amount: principalCents / 100, details, payments, additions, paid: paidCents / 100,
-      remaining: Math.max(0, principalCents - paidCents) / 100, credit: Math.max(0, paidCents - principalCents) / 100 };
+      remaining: Math.max(0, principalCents - paidCents) / 100,
+      postedRemaining: Math.max(0, postedPrincipalCents - paidCents) / 100,
+      credit: Math.max(0, paidCents - principalCents) / 100 };
   }).sort((a,b) => b.date.localeCompare(a.date));
 }
 export type LoanSummary = ReturnType<typeof loanSummaries>[number];

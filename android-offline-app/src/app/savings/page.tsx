@@ -7,9 +7,9 @@ import Navbar from "@/components/Navbar";
 import BottomNav from "@/components/BottomNav";
 import ExpenseModal, { type CategoryType, type ExpenseItem } from "@/components/ExpenseModal";
 import PaymentSourcePicker from "@/components/PaymentSourcePicker";
-import { addSaving, updateSaving, depositSaving, deleteSaving, deleteSavingDeposit, getBalance, getTransactions, getCategories, localDate, errorMessage } from "@/lib/local-store";
+import { addSaving, updateSaving, depositSaving, updateSavingDeposit, deleteSaving, deleteSavingDeposit, getTransactions, getCategories, localDate, errorMessage } from "@/lib/local-store";
 import { savingDetails, savingSummaries, type SavingFrequency, type SavingSummary } from "@/lib/savings-ledger";
-import { paymentSource, walletLabel, type MfsProvider, type PaymentSource } from "@/lib/wallet";
+import { entryMfsProvider, paymentSource, walletLabel, type MfsProvider, type PaymentSource } from "@/lib/wallet";
 import { useAuth } from "@/context/AuthContext";
 import { useModal } from "@/lib/use-modal";
 
@@ -21,7 +21,7 @@ export default function SavingsPage() {
   const [savings, setSavings] = useState<SavingSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [form, setForm] = useState<"add" | { mode: "deposit" | "edit"; plan: SavingSummary } | null>(null);
+  const [form, setForm] = useState<"add" | { mode: "deposit" | "edit"; plan: SavingSummary } | { mode: "editDeposit"; plan: SavingSummary; entry: ExpenseItem } | null>(null);
   const [deleting, setDeleting] = useState<SavingSummary | null>(null);
   const [deletingDeposit, setDeletingDeposit] = useState<{ plan: SavingSummary; deposit: ExpenseItem } | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -217,11 +217,19 @@ export default function SavingsPage() {
                           <li key={d._id} className="flex items-center justify-between gap-2 text-xs">
                             <div className="min-w-0">
                               <span>{dateLabel(d.date)}</span>
-                              <span className="opacity-60 ml-2">{walletLabel(paymentSource(d), false, dDetails?.mfsProvider)}</span>
+                              <span className="opacity-60 ml-2">{walletLabel(paymentSource(d), false, entryMfsProvider(d))}</span>
                               {dDetails?.note && <span className="block text-[11px] opacity-70 truncate">{dDetails.note}</span>}
                             </div>
-                            <div className="flex items-center gap-2 shrink-0">
+                            <div className="flex items-center gap-1.5 shrink-0">
                               <span className="font-mono-retro font-bold">{money(d.amount)}</span>
+                              <button
+                                type="button"
+                                onClick={() => setForm({ mode: "editDeposit", plan, entry: d })}
+                                aria-label={`Edit deposit of ${money(d.amount)} on ${dateLabel(d.date)}`}
+                                className="retro-btn-secondary p-1 min-h-[26px] min-w-[26px] flex items-center justify-center"
+                              >
+                                <Pencil size={12} />
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => setDeletingDeposit({ plan, deposit: d })}
@@ -263,8 +271,10 @@ export default function SavingsPage() {
       />
       {form && (
         <SavingForm
+          key={form === "add" ? "add" : `${form.mode}-${form.plan._id}-${"entry" in form ? form.entry._id : ""}`}
           mode={form === "add" ? "add" : form.mode}
           plan={form === "add" ? undefined : form.plan}
+          entry={form !== "add" && "entry" in form ? form.entry : undefined}
           onClose={() => setForm(null)}
           onSuccess={refresh}
         />
@@ -273,19 +283,22 @@ export default function SavingsPage() {
   );
 }
 
-function SavingForm({ mode, plan, onClose, onSuccess }: { mode: "add" | "deposit" | "edit"; plan?: SavingSummary; onClose: () => void; onSuccess: () => Promise<void> }) {
+function SavingForm({ mode, plan, entry, onClose, onSuccess }: { mode: "add" | "deposit" | "edit" | "editDeposit"; plan?: SavingSummary; entry?: ExpenseItem; onClose: () => void; onSuccess: () => Promise<void> }) {
   const isDeposit = mode === "deposit" && !!plan;
+  const isEditDeposit = mode === "editDeposit" && !!plan && !!entry;
+  const isDepositMode = isDeposit || isEditDeposit;
   const isEdit = mode === "edit" && !!plan;
+  const entryDetails = entry ? savingDetails(entry) : null;
   const [title, setTitle] = useState(() => isEdit ? plan.details.title : "");
-  const [amount, setAmount] = useState(() => isEdit ? String(plan.amount) : isDeposit && plan?.installment ? plan.installment.toString() : "");
+  const [amount, setAmount] = useState(() => isEdit ? String(plan.amount) : isEditDeposit ? String(entry.amount) : isDeposit && plan?.installment ? plan.installment.toString() : "");
   const [target, setTarget] = useState(() => isEdit && plan.target > 0 ? String(plan.target) : "");
   const [installment, setInstallment] = useState(() => isEdit && plan.installment > 0 ? String(plan.installment) : "");
   const [frequency, setFrequency] = useState<SavingFrequency>(() => isEdit ? plan.frequency : "monthly");
   const [funded, setFunded] = useState(() => isEdit ? plan.details.funded !== false : true);
-  const [source, setSource] = useState<PaymentSource>(() => plan ? paymentSource(plan) : "bank");
-  const [mfsProvider, setMfsProvider] = useState<MfsProvider>(() => plan?.details.mfsProvider ?? "bKash");
-  const [note, setNote] = useState(() => isEdit ? plan.details.note : "");
-  const [date, setDate] = useState(() => isEdit ? plan.date : localDate());
+  const [source, setSource] = useState<PaymentSource>(() => isEditDeposit ? paymentSource(entry) : plan ? paymentSource(plan) : "bank");
+  const [mfsProvider, setMfsProvider] = useState<MfsProvider>(() => isEditDeposit ? (entryDetails?.mfsProvider ?? "bKash") : (plan?.details.mfsProvider ?? "bKash"));
+  const [note, setNote] = useState(() => isEdit ? plan.details.note : isEditDeposit ? (entryDetails?.note ?? "") : "");
+  const [date, setDate] = useState(() => isEdit ? plan.date : isEditDeposit ? entry.date : localDate());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const submitting = useRef(false);
@@ -298,15 +311,10 @@ function SavingForm({ mode, plan, onClose, onSuccess }: { mode: "add" | "deposit
     setBusy(true);
     setError("");
     try {
-      if (isDeposit || (!isEdit && funded)) {
-        const bal = await getBalance();
-        const availCents = Math.round(bal[source] * 100);
-        if (Math.round(Number(amount) * 100) > availCents) {
-          throw new Error(`Insufficient ${walletLabel(source)} balance (৳${(availCents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} available).`);
-        }
-      }
       if (isDeposit) {
         await depositSaving(plan._id, Number(amount), date, note, source, source === "mfs" ? mfsProvider : undefined);
+      } else if (isEditDeposit) {
+        await updateSavingDeposit(entry._id, { amount: Number(amount), date, note, source, ...(source === "mfs" ? { mfsProvider } : {}) });
       } else if (isEdit) {
         await updateSaving(plan._id, {
           title,
@@ -344,18 +352,22 @@ function SavingForm({ mode, plan, onClose, onSuccess }: { mode: "add" | "deposit
     }
   };
 
+  const today = localDate();
+  const earliestDeposit = isEdit ? plan.deposits.map(d => d.date).sort()[0] : undefined;
+  const maxDate = isEdit ? (earliestDeposit && (funded ? earliestDeposit < today : true) ? earliestDeposit : (funded ? today : undefined)) : (isDepositMode || funded ? today : undefined);
+
   return (
     <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center px-4 py-6">
       <section role="dialog" aria-modal="true" aria-labelledby="saving-form-title" className="retro-box-lg p-5 w-full max-w-md max-h-[90dvh] overflow-y-auto">
         <div className="flex items-center justify-between gap-2 mb-4">
-          <h2 id="saving-form-title" className="font-mono-retro font-bold">{isDeposit ? "LOG DEPOSIT / INSTALLMENT" : isEdit ? "EDIT SAVINGS" : "ADD SAVINGS"}</h2>
+          <h2 id="saving-form-title" className="font-mono-retro font-bold">{isDeposit ? "LOG DEPOSIT / INSTALLMENT" : isEditDeposit ? "EDIT DEPOSIT" : isEdit ? "EDIT SAVINGS" : "ADD SAVINGS"}</h2>
           <button type="button" aria-label="Close savings form" disabled={busy} onClick={onClose} className="retro-btn-secondary p-2">
             <X size={18} />
           </button>
         </div>
 
         <form onSubmit={submit} className="space-y-4">
-          {isDeposit ? (
+          {isDepositMode ? (
             <p className="text-sm font-mono-retro font-bold break-words">{plan.details.title} · {money(plan.saved)} saved</p>
           ) : (
             <label className="block text-xs font-mono-retro">
@@ -364,7 +376,7 @@ function SavingForm({ mode, plan, onClose, onSuccess }: { mode: "add" | "deposit
             </label>
           )}
 
-          {!isDeposit && (
+          {!isDepositMode && (
             <label className="flex gap-2 items-start text-xs">
               <input type="checkbox" checked={!funded} onChange={(e) => setFunded(!e.target.checked)} disabled={busy} className="mt-0.5" />
               <span>
@@ -374,7 +386,7 @@ function SavingForm({ mode, plan, onClose, onSuccess }: { mode: "add" | "deposit
             </label>
           )}
 
-          {(isDeposit || funded) && (
+          {(isDepositMode || funded) && (
             <PaymentSourcePicker
               value={source}
               onChange={setSource}
@@ -387,11 +399,11 @@ function SavingForm({ mode, plan, onClose, onSuccess }: { mode: "add" | "deposit
           )}
 
           <label className="block text-xs font-mono-retro">
-            {isDeposit ? "Deposit amount (৳)" : "Initial deposit / saved amount (৳)"}
-            <input autoFocus={isDeposit} type="number" required min="0.01" max="999999999.99" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} disabled={busy} className="retro-input w-full mt-2" />
+            {isDepositMode ? "Deposit amount (৳)" : "Initial deposit / saved amount (৳)"}
+            <input autoFocus={isDepositMode} type="number" required min="0.01" max="999999999.99" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} disabled={busy} className="retro-input w-full mt-2" />
           </label>
 
-          {!isDeposit && (
+          {!isDepositMode && (
             <div className="grid grid-cols-2 gap-3">
               <label className="block text-xs font-mono-retro">
                 Goal target (optional)
@@ -404,7 +416,7 @@ function SavingForm({ mode, plan, onClose, onSuccess }: { mode: "add" | "deposit
             </div>
           )}
 
-          {!isDeposit && (
+          {!isDepositMode && (
             <div role="group" aria-label="Installment frequency" className="grid grid-cols-3 gap-2">
               {([["monthly", "Monthly"], ["weekly", "Weekly"], ["one-time", "One-time"]] as const).map(([val, label]) => (
                 <button key={val} type="button" disabled={busy} aria-pressed={frequency === val} onClick={() => setFrequency(val)} className={`${frequency === val ? "retro-btn" : "retro-btn-secondary"} py-2 text-xs font-mono-retro`}>
@@ -415,8 +427,8 @@ function SavingForm({ mode, plan, onClose, onSuccess }: { mode: "add" | "deposit
           )}
 
           <label className="block text-xs font-mono-retro">
-            {isDeposit ? "Deposit date" : "Start date"}
-            <input type="date" required min={isDeposit ? plan?.date : undefined} max={localDate()} value={date} disabled={busy} onChange={(e) => setDate(e.target.value)} className="retro-input w-full mt-2" />
+            {isDepositMode ? "Deposit date" : "Start date"}
+            <input type="date" required min={isDepositMode ? plan?.date : undefined} max={maxDate} value={date} disabled={busy} onChange={(e) => setDate(e.target.value)} className="retro-input w-full mt-2" />
           </label>
 
           <label className="block text-xs font-mono-retro">
@@ -424,11 +436,17 @@ function SavingForm({ mode, plan, onClose, onSuccess }: { mode: "add" | "deposit
             <textarea maxLength={150} rows={2} value={note} disabled={busy} onChange={(e) => setNote(e.target.value)} className="retro-input w-full mt-2" />
           </label>
 
+          <p className="text-xs opacity-80">
+            {isDepositMode || funded
+              ? `This amount will be deducted from your ${walletLabel(source, false, source === "mfs" ? mfsProvider : undefined)} balance.`
+              : "Only your savings record will be updated. Wallet balances stay unchanged."}
+          </p>
+
           {error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{error}</p>}
 
           <button type="submit" disabled={busy} className="retro-btn w-full text-xs flex items-center justify-center gap-2">
             <Check size={16} />
-            {busy ? "SAVING…" : isDeposit ? "SAVE DEPOSIT" : isEdit ? "SAVE CHANGES" : "SAVE SAVINGS"}
+            {busy ? "SAVING…" : isDeposit ? "SAVE DEPOSIT" : (isEdit || isEditDeposit) ? "SAVE CHANGES" : "SAVE SAVINGS"}
           </button>
         </form>
       </section>
